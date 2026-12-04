@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=3.2">
+  <link rel="stylesheet" href="styles.css?v=3.6">
   <script>
     // Ativa modo nativo apenas se estiver realmente no APK Android (Capacitor/Cordova) ou explicitamente com ?native=true
     (function() {
@@ -42,7 +42,9 @@
         <!-- Header do Aplicativo -->
         <div class="app-header">
           <div class="app-brand-btn" style="cursor: default;" title="Coletor Quali">
-            <div class="app-brand-icon">📦</div>
+            <div class="app-brand-icon">
+              <img src="logo-quali.png" alt="Quali" class="app-brand-logo-img">
+            </div>
             <div class="app-brand-text">
               <span>Coletor</span>
               <strong>Quali</strong>
@@ -57,12 +59,8 @@
 
           <div style="display: flex; gap: 6px; align-items: center;">
             <span class="status-badge-network online" id="status-rede-badge-header" style="font-size: 10px; padding: 3px 8px;">● Online</span>
-            <button type="button" id="btn-simular-offline" class="btn-simular-offline-browser" onclick="App.alternarSimulacaoOffline()" title="Alternar simulação Online/Offline para testes locais (somente navegador)">
-              <span>🧪</span>
-              <span id="lbl-simular-offline">Simular Offline</span>
-            </button>
-            <button class="header-action-icon-btn" type="button" onclick="App.abrirModalContingencia()" title="Exportar Contingência (CSV/TXT/JSON)">
-              💾
+            <button type="button" id="btn-modo-offline" class="header-action-icon-btn btn-modo-offline-toggle" onclick="App.alternarModoTrabalhoOffline()" title="Ativar modo Trabalhar Offline (grava localmente sem acionar o PASOE)" aria-pressed="false">
+              <span id="ico-modo-offline">✈️</span>
             </button>
             <button class="header-action-icon-btn" type="button" onclick="App.navegar('sincronizacao')" title="Fila de Sincronização Offline">
               🔄
@@ -299,12 +297,12 @@
     </div>
   </div>
 
-  <script src="gateway.js?v=3.5"></script>
-  <script src="db.js?v=3.5"></script>
-  <script src="backupManager.js?v=3.5"></script>
-  <script src="deviceControls.js?v=3.5"></script>
-  <script src="fastLoader.js?v=3.5"></script>
-  <script src="scanner.js?v=3.5"></script>
-  <script src="app.js?v=3.5"></script>
+  <script src="gateway.js?v=3.6"></script>
+  <script src="db.js?v=3.6"></script>
+  <script src="backupManager.js?v=3.6"></script>
+  <script src="deviceControls.js?v=3.6"></script>
+  <script src="fastLoader.js?v=3.6"></script>
+  <script src="scanner.js?v=3.6"></script>
+  <script src="app.js?v=3.6"></script>
 </body>
 </html>

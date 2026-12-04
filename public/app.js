@@ -40,7 +40,7 @@ const App = (() => {
     senhaInput: '',
     empresaInput: localStorage.getItem('coletor_ultima_empresa') || localStorage.getItem('datasul_company_id') || '001',
     estabelecInput: '',
-    simularOffline: false,
+    modoOfflineManual: localStorage.getItem('coletor_modo_offline_manual') === 'true',
     session: {
       codUsuario: null,
       nome: null,
@@ -90,30 +90,45 @@ const App = (() => {
   }
 
   function isOnline() {
-    if (!isNativeApp() && state.simularOffline) return false;
+    if (state.modoOfflineManual) return false;
     return navigator.onLine;
   }
 
-  function alternarSimulacaoOffline() {
-    if (isNativeApp()) {
-      state.simularOffline = false;
-      return;
-    }
-    state.simularOffline = !state.simularOffline;
-    const btn = document.getElementById('btn-simular-offline');
-    const lbl = document.getElementById('lbl-simular-offline');
-    if (btn) {
-      btn.classList.toggle('is-offline-sim', state.simularOffline);
-      btn.title = state.simularOffline
-        ? 'Modo Offline simulado ativo (clique para voltar ao Online)'
-        : 'Modo Online ativo (clique para simular Offline)';
-    }
-    if (lbl) {
-      lbl.textContent = state.simularOffline ? 'Voltar Online' : 'Simular Offline';
-    }
+  function atualizarBotaoModoOffline() {
+    const btn = document.getElementById('btn-modo-offline');
+    const ico = document.getElementById('ico-modo-offline');
+    if (!btn) return;
+    const ativo = Boolean(state.modoOfflineManual);
+    btn.classList.toggle('is-offline-ativo', ativo);
+    btn.setAttribute('aria-pressed', ativo ? 'true' : 'false');
+    btn.title = ativo
+      ? 'Modo Trabalhar Offline ATIVO — clique para voltar ao Online'
+      : 'Ativar modo Trabalhar Offline (grava localmente sem acionar o PASOE)';
+    if (ico) ico.textContent = '✈️';
+  }
+
+  async function alternarModoTrabalhoOffline() {
+    state.modoOfflineManual = !state.modoOfflineManual;
+    try {
+      localStorage.setItem('coletor_modo_offline_manual', state.modoOfflineManual ? 'true' : 'false');
+    } catch (e) {}
+
+    atualizarBotaoModoOffline();
     atualizarStatusRede();
-    if (!state.simularOffline && state.session.codUsuario) {
-      executarSincronizacaoRecorrenteBackground(true);
+
+    if (state.modoOfflineManual) {
+      mostrarAviso('✈️ Modo Trabalhar Offline ATIVADO — leituras serão salvas localmente sem acionar o PASOE.', 'warning');
+    } else {
+      let msg = '🌐 Modo Online reativado.';
+      try {
+        if (state.session.codEmpresa) {
+          const qtd = await DB.getQtdPendenciasSync(state.session.codEmpresa);
+          if (qtd > 0) {
+            msg = `🌐 Modo Online reativado (${qtd} pendência(s) na fila pronta(s) para envio na tela de Sincronização).`;
+          }
+        }
+      } catch (e) {}
+      mostrarAviso(msg, 'success');
     }
   }
 
@@ -122,10 +137,7 @@ const App = (() => {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
-    if (isNativeApp()) {
-      state.simularOffline = false;
-      document.getElementById('btn-simular-offline')?.remove();
-    }
+    atualizarBotaoModoOffline();
 
     atualizarRelogio();
     setInterval(atualizarRelogio, 1000);
@@ -242,12 +254,14 @@ const App = (() => {
     const badge = document.getElementById('status-rede-badge');
     const badgeHeader = document.getElementById('status-rede-badge-header');
     const online = isOnline();
+    const offlineManual = Boolean(state.modoOfflineManual);
     [badge, badgeHeader].forEach(el => {
       if (el) {
-        el.className = `status-badge-network ${online ? 'online' : 'offline'}`;
-        el.textContent = online ? '● Online' : '● Modo Offline';
+        el.className = `status-badge-network ${online ? 'online' : (offlineManual ? 'offline-manual' : 'offline')}`;
+        el.textContent = online ? '● Online' : (offlineManual ? '● Offline' : '● Sem Rede');
       }
     });
+    atualizarBotaoModoOffline();
     atualizarBadgePendencias();
   }
 
@@ -640,8 +654,8 @@ const App = (() => {
 
     container.innerHTML = `
       <div style="text-align: center; padding: 14px 0 6px 0;">
-        <div style="width: 52px; height: 52px; background: #e0f2fe; border: 2px solid #bae6fd; border-radius: 14px; margin: 0 auto 10px auto; display: flex; align-items: center; justify-content: center; font-size: 26px;">
-          📦
+        <div style="width: 56px; height: 56px; background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 16px; margin: 0 auto 10px auto; display: flex; align-items: center; justify-content: center; padding: 6px; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);">
+          <img src="logo-quali.png" alt="Quali" style="width: 100%; height: 100%; object-fit: contain; display: block;">
         </div>
         <h2 style="font-size: 19px; font-weight: 800; color: #0f172a;">Coletor Quali</h2>
         <div style="font-size: 11.5px; color: #64748b;">Inventário Físico • Operação Offline-First</div>
@@ -8353,8 +8367,8 @@ const App = (() => {
   }
 
   async function integrarFilaOffline() {
-    if (state.simularOffline) {
-      alert('⚠️ O coletor está em modo de simulação offline.\n\nPor favor, desative o botão "Simulando Offline" no topo da tela para restabelecer a conexão e permitir a transmissão ao TOTVS.');
+    if (state.modoOfflineManual) {
+      alert('✈️ O aplicativo está em Modo Trabalhar Offline.\n\nDesative o botão de Modo Offline (✈️) no topo da tela para liberar a transmissão ao TOTVS.');
       return;
     }
     if (!navigator.onLine) {
@@ -9074,7 +9088,8 @@ const App = (() => {
     init,
     navegar,
     configurarGateway,
-    alternarSimulacaoOffline,
+    alternarModoTrabalhoOffline,
+    alternarSimulacaoOffline: alternarModoTrabalhoOffline,
     alternarVisibilidadeSenha,
     resolverAliasLogin,
     executarLogin,
