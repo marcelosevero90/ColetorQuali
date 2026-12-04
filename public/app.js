@@ -165,6 +165,57 @@ const App = (() => {
       processarLeituraHardware(codigo, origem);
     });
 
+    if (window.DeviceControls && typeof window.DeviceControls.initBackButtonGuard === 'function') {
+      window.DeviceControls.initBackButtonGuard({
+        isCargaEmAndamento: () => {
+          const fastAtivo = typeof FastLoader !== 'undefined' && typeof FastLoader.estaCarregando === 'function' && FastLoader.estaCarregando();
+          const modalCarga = document.getElementById('modal-carga-mestres');
+          const spinnerCarga = document.getElementById('carga-mestres-spinner');
+          const modalCargaAtivo = Boolean(
+            modalCarga &&
+            modalCarga.style.display !== 'none' &&
+            spinnerCarga &&
+            spinnerCarga.style.display !== 'none'
+          );
+          return Boolean(fastAtivo || modalCargaAtivo);
+        },
+        isModalSaidaAberto: () => {
+          const modalSaida = document.getElementById('modal-confirmar-saida');
+          return Boolean(modalSaida && modalSaida.style.display !== 'none');
+        },
+        fecharModalSaida: () => {
+          fecharModalConfirmarSaida();
+        },
+        fecharModalAuxiliarAberto: () => {
+          const isOpen = (id) => {
+            const el = document.getElementById(id);
+            return Boolean(el && el.style.display && el.style.display !== 'none');
+          };
+          if (isOpen('modal-scanner')) {
+            fecharScannerCamera();
+            return true;
+          }
+          if (isOpen('modal-pesquisa-interna')) {
+            fecharModalPesquisaInterna();
+            return true;
+          }
+          if (isOpen('modal-contingencia')) {
+            fecharModalContingencia();
+            return true;
+          }
+          if (isOpen('modal-conflitos-sync')) {
+            fecharModalConflitos();
+            return true;
+          }
+          return false;
+        },
+        abrirModalSaida: () => abrirModalConfirmarSaida(),
+        onBloqueioCarga: () => {
+          mostrarAviso('⏳ Carga offline em andamento! Aguarde a conclusão para evitar perda de dados.', 'warning');
+        }
+      });
+    }
+
     // Não pré-carrega estabelecimentos antes do login para impedir mistura de dados entre aliases
     state.estabelecimentosGlobais = [];
 
@@ -599,16 +650,7 @@ const App = (() => {
       <form class="card-modern" id="form-login" onsubmit="event.preventDefault(); App.executarLogin();" novalidate>
         <div class="form-group">
           <label class="form-label" for="login-alias">ALIAS do Ambiente PASOE *</label>
-          <div style="display: flex; gap: 6px;">
-            <input type="text" id="login-alias" name="alias" class="form-input" placeholder="ex: demo ou teste" value="${escapeHtml(state.aliasInput)}" list="alias-options-list" required spellcheck="false" autocapitalize="none" enterkeyhint="next" onchange="localStorage.setItem('coletor_ultimo_alias', this.value.trim().toLowerCase()); App.resolverAliasLogin()">
-            <button type="button" class="btn btn-secondary" style="width: auto; padding: 0 12px;" onclick="App.resolverAliasLogin()" title="Consultar ALIAS">🔍</button>
-          </div>
-          <datalist id="alias-options-list">
-            <option value="demo">demo - Simulador Local Offline-First</option>
-            <option value="teste">teste - PASOE Real (Cloudflare Tunnel)</option>
-            <option value="blanver">blanver - CYG Biotech</option>
-            <option value="santacolomba">santacolomba - Santa Colomba (Emp 002)</option>
-          </datalist>
+          <input type="text" id="login-alias" name="alias" class="form-input" placeholder="Informe o ALIAS da empresa" value="${escapeHtml(state.aliasInput)}" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" enterkeyhint="next" onchange="localStorage.setItem('coletor_ultimo_alias', this.value.trim().toLowerCase()); App.resolverAliasLogin()" required>
           <span id="alias-info-tag" style="font-size: 10.5px; color: #64748b; font-weight: 600; margin-top: 3px; display: block;">
             Informe o ALIAS do servidor (ou opere offline com base já carregada).
           </span>
@@ -1549,6 +1591,9 @@ const App = (() => {
     const deveBuscarOnline = (forcarOnline || state.session.alias !== 'demo') && isOnline();
 
     if (deveBuscarOnline) {
+      if (window.DeviceControls?.adquirirTelaLigada) {
+        window.DeviceControls.adquirirTelaLigada('CARGA_INVENTARIO');
+      }
       mostrarLoading('Consultando TOTVS', `Buscando parâmetros e fichas de inventário da Empresa ${codEmpresa}...`);
       let houveRespostaWebservice = false;
       let totalFichasRecebidas = 0;
@@ -1751,6 +1796,9 @@ const App = (() => {
         mostrarAviso(`Falha na sincronização: ${e.message}`, 'error');
       } finally {
         ocultarLoading();
+        if (window.DeviceControls?.liberarTelaLigada) {
+          window.DeviceControls.liberarTelaLigada('CARGA_INVENTARIO');
+        }
       }
     }
 
@@ -8329,6 +8377,9 @@ const App = (() => {
     const pendentesApuracao = pendentes.filter(p => p.tipo === 'INVENTARIO_APURACAO' && !p.conflitoResolvido);
 
     if (pendentesApuracao.length > 0) {
+      if (window.DeviceControls?.adquirirTelaLigada) {
+        window.DeviceControls.adquirirTelaLigada('SYNC_CONFLITOS');
+      }
       mostrarLoading('Validando com TOTVS', 'Verificando se já existem contagens digitadas no TOTVS...');
       let conflitosEncontrados = [];
       try {
@@ -8431,6 +8482,9 @@ const App = (() => {
         console.warn('Erro ao checar conflitos:', errCheck);
       } finally {
         ocultarLoading();
+        if (window.DeviceControls?.liberarTelaLigada) {
+          window.DeviceControls.liberarTelaLigada('SYNC_CONFLITOS');
+        }
       }
 
       if (conflitosEncontrados.length > 0) {
@@ -8440,6 +8494,9 @@ const App = (() => {
     }
 
     // 2. TRANSMISSÃO AO TOTVS DAS PENDÊNCIAS
+    if (window.DeviceControls?.adquirirTelaLigada) {
+      window.DeviceControls.adquirirTelaLigada('SYNC_FILA');
+    }
     mostrarLoading('Sincronizando Fila Offline', `Enviando pendências da Empresa ${codEmpresa}...`);
     try {
       const res = await DB.integrarFilaOffline({
@@ -8470,6 +8527,9 @@ const App = (() => {
       alert('Erro ao transmitir fila offline: ' + e.message);
     } finally {
       ocultarLoading();
+      if (window.DeviceControls?.liberarTelaLigada) {
+        window.DeviceControls.liberarTelaLigada('SYNC_FILA');
+      }
     }
   }
 
@@ -8960,6 +9020,56 @@ const App = (() => {
     }
   }
 
+  async function abrirModalConfirmarSaida() {
+    const modal = document.getElementById('modal-confirmar-saida');
+    if (!modal) return;
+    const alertaEl = document.getElementById('saida-pendencias-alerta');
+
+    if (alertaEl) {
+      let msgPartes = [];
+      const codEmpresa = state.session.codEmpresa || '001';
+      try {
+        if (typeof DB !== 'undefined' && typeof DB.getQtdPendenciasSync === 'function') {
+          const qtdSync = await DB.getQtdPendenciasSync(codEmpresa);
+          if (qtdSync > 0) {
+            msgPartes.push(`Existem <strong>${qtdSync}</strong> pendência(s) na fila offline aguardando transmissão ao TOTVS.`);
+          }
+        }
+        if (window.BackupManager && typeof window.BackupManager.obterStatus === 'function') {
+          const st = await window.BackupManager.obterStatus(codEmpresa);
+          if (st && st.pendentesBackup > 0) {
+            msgPartes.push(`Existem <strong>${st.pendentesBackup}</strong> evento(s) que serão gravados no arquivo .jsonl antes de sair.`);
+          }
+        }
+      } catch (e) {}
+
+      if (msgPartes.length > 0) {
+        alertaEl.innerHTML = '⚠️ ' + msgPartes.join('<br>');
+        alertaEl.style.display = 'block';
+      } else {
+        alertaEl.style.display = 'none';
+      }
+    }
+
+    modal.style.display = 'flex';
+  }
+
+  function fecharModalConfirmarSaida() {
+    const modal = document.getElementById('modal-confirmar-saida');
+    if (modal) modal.style.display = 'none';
+  }
+
+  async function confirmarSaidaApp() {
+    if (window.BackupManager && typeof window.BackupManager.flush === 'function') {
+      await window.BackupManager.flush({ motivo: 'EXIT_APP', forcar: true }).catch(() => {});
+    }
+    fecharModalConfirmarSaida();
+    const res = await window.DeviceControls?.sairDoAplicativo?.();
+    if (!res || !res.exited) {
+      mostrarAviso('No navegador, feche a aba para sair. Todos os dados e backups foram salvos.', 'info');
+    }
+  }
+
   return {
     init,
     navegar,
@@ -9034,6 +9144,9 @@ const App = (() => {
     baixarArquivoContingencia,
     executarBackupManual,
     compartilharBackupContingencia,
+    abrirModalConfirmarSaida,
+    fecharModalConfirmarSaida,
+    confirmarSaidaApp,
     setModoVisualizacao,
     alternarTelaCheia,
     temPermissaoEstoque,

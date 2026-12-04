@@ -69,6 +69,9 @@ const FastLoader = (() => {
   }) {
     if (isCarregando) return;
     isCarregando = true;
+    if (typeof window !== 'undefined' && window.DeviceControls?.adquirirTelaLigada) {
+      window.DeviceControls.adquirirTelaLigada('FAST_LOADER');
+    }
 
     try {
       const al = resolverAliasAtual(alias);
@@ -390,12 +393,16 @@ const FastLoader = (() => {
       if (onError) onError(err);
     } finally {
       isCarregando = false;
+      if (typeof window !== 'undefined' && window.DeviceControls?.liberarTelaLigada) {
+        window.DeviceControls.liberarTelaLigada('FAST_LOADER');
+      }
     }
   }
 
   return {
     precisaCargaDiaria,
     marcarCargaCompleta,
-    executarCarga
+    executarCarga,
+    estaCarregando: () => isCarregando
   };
 })();
