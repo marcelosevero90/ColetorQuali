@@ -144,6 +144,16 @@ const App = (() => {
 
     await DB.openDB();
 
+    if (window.BackupManager && typeof window.BackupManager.init === 'function') {
+      window.BackupManager.init(() => ({
+        alias: state.session.alias || (typeof DB !== 'undefined' && DB.getAlias ? DB.getAlias() : 'default'),
+        codEmpresa: state.session.codEmpresa,
+        codEstabel: state.session.codEstabel,
+        codUsuario: state.session.codUsuario,
+        codMobile: state.session.codMobile
+      }));
+    }
+
     let codMobile = localStorage.getItem('datasul_cod_mobile');
     if (!codMobile) {
       codMobile = 'COL-' + Math.floor(1000 + Math.random() * 9000);
@@ -160,6 +170,16 @@ const App = (() => {
 
     atualizarBarraStatus();
     navegar('login');
+  }
+
+  async function registrarAuditoriaSafe(dados) {
+    try {
+      if (window.BackupManager && typeof window.BackupManager.registrarEvento === 'function') {
+        await window.BackupManager.registrarEvento(dados);
+      }
+    } catch (eAudit) {
+      console.warn('[BackupManager] Falha ao registrar evento de auditoria:', eAudit?.message || eAudit);
+    }
   }
 
   function atualizarRelogio() {
@@ -1077,8 +1097,11 @@ const App = (() => {
     }
   }
 
-  function logoff() {
+  async function logoff() {
     if (!confirm('Deseja encerrar a sessão atual?')) return;
+    if (window.BackupManager && typeof window.BackupManager.flush === 'function') {
+      await window.BackupManager.flush({ motivo: 'LOGOFF', forcar: true }).catch(() => {});
+    }
     state.session = {
       codUsuario: null,
       nome: null,
@@ -2724,7 +2747,21 @@ const App = (() => {
         });
         const data = await res.json();
         if (data.type === 'ERROR' || data.success === false) {
-          alert(`Bloqueio TOTVS: ${data.message || data.detailedMessage || data.mensagem}`);
+          const msgBloqueio = data.message || data.detailedMessage || data.mensagem || 'Bloqueio TOTVS';
+          await registrarAuditoriaSafe({
+            codEmpresa,
+            codEstabel: payload.codEstabel,
+            codUsuario,
+            modulo: 'INVENTARIO',
+            acao: 'APURACAO_FICHA',
+            statusSync: 'ERRO_TOTVS',
+            httpStatus: res.status || 200,
+            retornoTotvs: msgBloqueio,
+            chave: { dtSaldo: payload.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrFicha: payload.nrFicha, nrContagem, itCodigo: payload.itCodigo },
+            valores: { qtApurada: qtd, qtContabil: Number(f.qtidadeAtu || 0) },
+            payload
+          });
+          alert(`Bloqueio TOTVS: ${msgBloqueio}`);
           return;
         }
         sincronizadoAgora = true;
@@ -2797,6 +2834,20 @@ const App = (() => {
       statusEnvio: sincronizadoAgora ? 'Sincronizado' : 'Pendente Offline'
     }, codEmpresa);
 
+    await registrarAuditoriaSafe({
+      codEmpresa,
+      codEstabel: payload.codEstabel,
+      codUsuario,
+      modulo: 'INVENTARIO',
+      acao: 'APURACAO_FICHA',
+      statusSync: sincronizadoAgora ? 'SINCRONIZADO' : 'PENDENTE_OFFLINE',
+      httpStatus: sincronizadoAgora ? 200 : null,
+      retornoTotvs: sincronizadoAgora ? 'Sincronizado no TOTVS' : 'Salvo na fila offline',
+      chave: { dtSaldo: payload.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrFicha: payload.nrFicha, nrContagem, itCodigo: payload.itCodigo },
+      valores: { qtApurada: qtd, qtContabil: Number(f.qtidadeAtu || 0) },
+      payload
+    });
+
     Scanner.tocarBeep();
     atualizarBadgePendencias();
 
@@ -2850,6 +2901,20 @@ const App = (() => {
     if (!syncOk) {
       await DB.adicionarFilaSync('INVENTARIO_CANCELAMENTO', payload, codEmpresa);
     }
+
+    await registrarAuditoriaSafe({
+      codEmpresa,
+      codEstabel: payload.codEstabel,
+      codUsuario: payload.codUsuario,
+      modulo: 'INVENTARIO',
+      acao: 'CANCELAMENTO_FICHA',
+      statusSync: syncOk ? 'SINCRONIZADO' : 'PENDENTE_OFFLINE',
+      httpStatus: syncOk ? 200 : null,
+      retornoTotvs: syncOk ? 'Ficha zerada no TOTVS' : 'Cancelamento salvo na fila offline',
+      chave: { dtSaldo: payload.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrFicha: payload.nrFicha, nrContagem, itCodigo: payload.itCodigo },
+      valores: { qtApurada: 0 },
+      payload
+    });
 
     atualizarBadgePendencias();
     navegar('inventario_fichas');
@@ -3232,7 +3297,21 @@ const App = (() => {
         });
         const data = await res.json();
         if (data.type === 'ERROR' || data.success === false) {
-          mostrarAviso(`Erro TOTVS: ${data.message || data.detailedMessage}`, 'error');
+          const msgAvErr = data.message || data.detailedMessage || 'Erro TOTVS ao criar ficha avulsa';
+          await registrarAuditoriaSafe({
+            codEmpresa,
+            codEstabel: payload.codEstabel,
+            codUsuario: payload.codUsuario,
+            modulo: 'INVENTARIO',
+            acao: 'NOVA_FICHA_AVULSA',
+            statusSync: 'ERRO_TOTVS',
+            httpStatus: res.status || 200,
+            retornoTotvs: msgAvErr,
+            chave: { dtSaldo: payload.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrContagem: 1, itCodigo: payload.itCodigo },
+            valores: { qtApurada: qtd },
+            payload
+          });
+          mostrarAviso(`Erro TOTVS: ${msgAvErr}`, 'error');
           return;
         }
         nrFichaGerada = Number(data.nrFicha || data.message) || null;
@@ -3297,6 +3376,20 @@ const App = (() => {
       codMobile: state.session.codMobile,
       statusEnvio: sincronizado ? 'Sincronizado' : 'Pendente Offline'
     }, codEmpresa);
+
+    await registrarAuditoriaSafe({
+      codEmpresa,
+      codEstabel: payload.codEstabel,
+      codUsuario: payload.codUsuario,
+      modulo: 'INVENTARIO',
+      acao: 'NOVA_FICHA_AVULSA',
+      statusSync: sincronizado ? 'SINCRONIZADO' : 'PENDENTE_OFFLINE',
+      httpStatus: sincronizado ? 200 : null,
+      retornoTotvs: sincronizado ? `Ficha avulsa #${nrFichaFinal} criada no TOTVS` : `Ficha avulsa #${nrFichaFinal} salva offline`,
+      chave: { dtSaldo: inv.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrFicha: nrFichaFinal, nrContagem: 1, itCodigo: novaFicha.itCodigo },
+      valores: { qtApurada: qtd },
+      payload
+    });
 
     Scanner.tocarBeep();
     atualizarBadgePendencias();
@@ -4679,6 +4772,20 @@ const App = (() => {
         transf.atualizadoEm = new Date().toISOString();
         await DB.salvarTransferencia(transf);
 
+        await registrarAuditoriaSafe({
+          codEmpresa: codEmpresaReq,
+          codEstabel: codEstabelFinal,
+          codUsuario: codUsuarioFinal,
+          modulo: 'TRANSFERENCIA',
+          acao: 'EFETIVAR_TRANSFERENCIA',
+          statusSync: 'SINCRONIZADO',
+          httpStatus: res.status || 200,
+          retornoTotvs: transf.mensagemRetorno,
+          chave: { id_uuid: transf.id_uuid, codEstabel: codEstabelFinal, itCodigo: payloadItem.itCodigo, codDeposSai: payloadItem.codDeposSai, codDeposEnt: payloadItem.codDeposEnt },
+          valores: { quantidade: payloadItem.quantidade },
+          payload: payloadItem
+        });
+
         alert(`✓ Sucesso!\n\n${transf.mensagemRetorno}`);
         App.navegar('transferencias', { filtro: 'efetivado' });
       } else {
@@ -4691,6 +4798,20 @@ const App = (() => {
         transf.atualizadoEm = new Date().toISOString();
         await DB.salvarTransferencia(transf);
 
+        await registrarAuditoriaSafe({
+          codEmpresa: codEmpresaReq,
+          codEstabel: codEstabelFinal,
+          codUsuario: codUsuarioFinal,
+          modulo: 'TRANSFERENCIA',
+          acao: 'EFETIVAR_TRANSFERENCIA',
+          statusSync: 'ERRO_TOTVS',
+          httpStatus: res.status || 200,
+          retornoTotvs: msgErro,
+          chave: { id_uuid: transf.id_uuid, codEstabel: codEstabelFinal, itCodigo: payloadItem.itCodigo, codDeposSai: payloadItem.codDeposSai, codDeposEnt: payloadItem.codDeposEnt },
+          valores: { quantidade: payloadItem.quantidade },
+          payload: payloadItem
+        });
+
         alert(`❌ Erro no Datasul (ceapi001k):\n\n${msgErro}\n\nVocê pode editar os dados da saída ou da entrada para tentar novamente.`);
         App.navegar('transferencias', { filtro: 'pronto_envio' });
       }
@@ -4702,6 +4823,19 @@ const App = (() => {
       transf.detalheErro = e.message || 'Falha ao conectar com o serviço PASOE/TOTVS.';
       transf.atualizadoEm = new Date().toISOString();
       await DB.salvarTransferencia(transf);
+
+      await registrarAuditoriaSafe({
+        codEmpresa: transf.codEmpresa || state.session.codEmpresa || '001',
+        codEstabel: transf.codEstabel || state.session.codEstabel || '',
+        modulo: 'TRANSFERENCIA',
+        acao: 'EFETIVAR_TRANSFERENCIA',
+        statusSync: 'ERRO_REDE',
+        httpStatus: 0,
+        retornoTotvs: transf.detalheErro,
+        chave: { id_uuid: transf.id_uuid, itCodigo: transf.itCodigo },
+        valores: { quantidade: Number(transf.quantidade || 0) },
+        payload: transf
+      });
 
       alert(`⚠️ Falha de Comunicação:\n${transf.detalheErro}\n\nO movimento continuará salvo para envio posterior.`);
       App.navegar('transferencias', { filtro: 'pronto_envio' });
@@ -5761,7 +5895,19 @@ const App = (() => {
         ocultarLoading();
 
         if (data.type === 'ERROR' || data.code === '17006' || res.status >= 400) {
-          alert('❌ Erro no Atendimento TOTVS:\n\n' + (data.detailedMessage || data.message || 'Falha ao atender requisição.'));
+          const msgReqErr = data.detailedMessage || data.message || 'Falha ao atender requisição.';
+          await registrarAuditoriaSafe({
+            codEmpresa,
+            modulo: 'REQUISICAO',
+            acao: 'ATENDIMENTO_REQUISICAO',
+            statusSync: 'ERRO_TOTVS',
+            httpStatus: res.status || 200,
+            retornoTotvs: msgReqErr,
+            chave: { nrRequisicao: nrReq, itCodigo: itCod, sequencia: seq },
+            valores: { quantidade: totalInformado },
+            payload
+          });
+          alert('❌ Erro no Atendimento TOTVS:\n\n' + msgReqErr);
           return;
         }
 
@@ -5781,6 +5927,18 @@ const App = (() => {
         // Atualiza quantidades locais da requisição
         it.qtAAtender = Math.max(0, it.qtAAtender - totalInformado);
         it.qtAtendida = Number(it.qtAtendida || 0) + totalInformado;
+
+        await registrarAuditoriaSafe({
+          codEmpresa,
+          modulo: 'REQUISICAO',
+          acao: 'ATENDIMENTO_REQUISICAO',
+          statusSync: 'SINCRONIZADO',
+          httpStatus: res.status || 200,
+          retornoTotvs: data.message || 'Atendimento efetuado no Datasul',
+          chave: { nrRequisicao: nrReq, itCodigo: itCod, sequencia: seq },
+          valores: { quantidade: totalInformado },
+          payload
+        });
 
         alert('✅ Atendimento efetuado com sucesso no Datasul!\n\nRequisição: ' + req.nrRequisicao + '\nItem: ' + it.itCodigo + '\nQuantidade atendida: ' + totalInformado);
 
@@ -5840,6 +5998,17 @@ const App = (() => {
       }
 
       await DB.putConfig('cache_requisicoes_atend_' + codEmpresa, at.listaItens);
+
+      await registrarAuditoriaSafe({
+        codEmpresa,
+        modulo: 'REQUISICAO',
+        acao: 'ATENDIMENTO_REQUISICAO',
+        statusSync: 'PENDENTE_OFFLINE',
+        retornoTotvs: 'Salvo na fila offline',
+        chave: { nrRequisicao: nrReq, itCodigo: itCod, sequencia: seq },
+        valores: { quantidade: totalInformado },
+        payload
+      });
 
       alert('✅ Atendimento registrado com sucesso em MODO OFFLINE!\n\nRequisição: ' + req.nrRequisicao + '\nItem: ' + it.itCodigo + '\nQuantidade: ' + totalInformado + '\n\nO movimento foi salvo na fila de sincronização e o saldo local já foi abatido.');
 
@@ -6636,7 +6805,20 @@ const App = (() => {
         ocultarLoading();
 
         if (data.type === 'ERROR' || data.code === '17006' || res.status >= 400) {
-          alert('❌ Erro na Devolução TOTVS:\n\n' + (data.detailedMessage || data.message || 'Falha ao devolver requisição.'));
+          const msgDevErr = data.detailedMessage || data.message || 'Falha ao devolver requisição.';
+          await registrarAuditoriaSafe({
+            codEmpresa,
+            codEstabel: payloadItem.codEstabel,
+            modulo: 'REQUISICAO',
+            acao: 'DEVOLUCAO_REQUISICAO',
+            statusSync: 'ERRO_TOTVS',
+            httpStatus: res.status || 200,
+            retornoTotvs: msgDevErr,
+            chave: { nrRequisicao: nrReq, itCodigo: itCod, sequencia: seq },
+            valores: { quantidade: qtdDevol },
+            payload
+          });
+          alert('❌ Erro na Devolução TOTVS:\n\n' + msgDevErr);
           return;
         }
 
@@ -6655,6 +6837,19 @@ const App = (() => {
         it.qtADevolver = Math.max(0, it.qtADevolver - qtdDevol);
         it.qtDevolvida = Number(it.qtDevolvida || 0) + qtdDevol;
         mov.qtDisponivel = Math.max(0, mov.qtDisponivel - qtdDevol);
+
+        await registrarAuditoriaSafe({
+          codEmpresa,
+          codEstabel: payloadItem.codEstabel,
+          modulo: 'REQUISICAO',
+          acao: 'DEVOLUCAO_REQUISICAO',
+          statusSync: 'SINCRONIZADO',
+          httpStatus: res.status || 200,
+          retornoTotvs: data.message || 'Devolução efetuada no Datasul',
+          chave: { nrRequisicao: nrReq, itCodigo: itCod, sequencia: seq },
+          valores: { quantidade: qtdDevol },
+          payload
+        });
 
         alert('✅ Devolução efetuada com sucesso no Datasul!\n\nRequisição: ' + req.nrRequisicao + '\nItem: ' + it.itCodigo + '\nQuantidade devolvida: ' + qtdDevol);
 
@@ -6712,6 +6907,18 @@ const App = (() => {
       it.qtADevolver = Math.max(0, it.qtADevolver - qtdDevol);
       it.qtDevolvida = Number(it.qtDevolvida || 0) + qtdDevol;
       await DB.putConfig('cache_requisicoes_devol_' + codEmpresa, dev.listaItens);
+
+      await registrarAuditoriaSafe({
+        codEmpresa,
+        codEstabel: payloadItem.codEstabel,
+        modulo: 'REQUISICAO',
+        acao: 'DEVOLUCAO_REQUISICAO',
+        statusSync: 'PENDENTE_OFFLINE',
+        retornoTotvs: 'Salvo na fila offline',
+        chave: { nrRequisicao: nrReq, itCodigo: itCod, sequencia: seq },
+        valores: { quantidade: qtdDevol },
+        payload
+      });
 
       alert('✅ Devolução registrada com sucesso em MODO OFFLINE!\n\nRequisição: ' + req.nrRequisicao + '\nItem: ' + it.itCodigo + '\nQuantidade devolvida: ' + qtdDevol + '\n\nO movimento foi salvo na fila de sincronização e o saldo local já foi restaurado.');
 
@@ -7674,6 +7881,18 @@ const App = (() => {
 
         if (data.type === 'ERROR' || data.code === '17006' || res.status >= 400) {
           const msgErro = data.detailedMessage || data.message || 'Falha ao reportar ordem.';
+          await registrarAuditoriaSafe({
+            codEmpresa,
+            codEstabel: payloadItem.codEstabel,
+            modulo: 'PRODUCAO',
+            acao: 'REPORTE_ORDEM_PRODUCAO',
+            statusSync: 'ERRO_TOTVS',
+            httpStatus: res.status || 200,
+            retornoTotvs: msgErro,
+            chave: { nrOrdProdu: nrOrd, itCodigo: ord.itCodigo },
+            valores: { qtReporte: qtdReporte, qtRefugada: qtdRefugada },
+            payload
+          });
           salvarErroOrdem(ord.nrOrdProdu, msgErro);
           ord.ultimoErro = msgErro;
           alert('❌ Erro no Reporte TOTVS:\n\n' + msgErro);
@@ -7698,6 +7917,19 @@ const App = (() => {
 
         // Salva lista atualizada no cache IndexedDB
         await DB.putConfig('cache_ordens_prod_' + codEmpresa, rep.listaOrdens);
+
+        await registrarAuditoriaSafe({
+          codEmpresa,
+          codEstabel: payloadItem.codEstabel,
+          modulo: 'PRODUCAO',
+          acao: 'REPORTE_ORDEM_PRODUCAO',
+          statusSync: 'SINCRONIZADO',
+          httpStatus: res.status || 200,
+          retornoTotvs: data.message || 'Reporte efetuado no Datasul',
+          chave: { nrOrdProdu: nrOrd, itCodigo: ord.itCodigo },
+          valores: { qtReporte: qtdReporte, qtRefugada: qtdRefugada },
+          payload
+        });
 
         alert('✅ Reporte de Produção efetuado com sucesso no Datasul!\n\nOrdem: #' + ord.nrOrdProdu + '\nItem: ' + ord.itCodigo + '\nQtd Reportada: ' + qtdReporte + (qtdRefugada > 0 ? '\nQtd Refugada: ' + qtdRefugada : ''));
 
@@ -7736,6 +7968,18 @@ const App = (() => {
       }
 
       await DB.putConfig('cache_ordens_prod_' + codEmpresa, rep.listaOrdens);
+
+      await registrarAuditoriaSafe({
+        codEmpresa,
+        codEstabel: payloadItem.codEstabel,
+        modulo: 'PRODUCAO',
+        acao: 'REPORTE_ORDEM_PRODUCAO',
+        statusSync: 'PENDENTE_OFFLINE',
+        retornoTotvs: 'Salvo na fila offline',
+        chave: { nrOrdProdu: nrOrd, itCodigo: ord.itCodigo },
+        valores: { qtReporte: qtdReporte, qtRefugada: qtdRefugada },
+        payload
+      });
 
       alert('✅ Reporte de Produção registrado com sucesso em MODO OFFLINE!\n\nOrdem: #' + ord.nrOrdProdu + '\nItem: ' + ord.itCodigo + '\nQtd Reportada: ' + qtdReporte + '\n\nO apontamento foi salvo na fila de sincronização.');
 
@@ -8035,6 +8279,17 @@ const App = (() => {
             await DB.put('fila_sync', itemFila, codEmpresa);
           }
         }
+        await registrarAuditoriaSafe({
+          codEmpresa,
+          codEstabel: c.payload?.codEstabel || '',
+          modulo: 'INVENTARIO',
+          acao: 'RESOLUCAO_CONFLITO',
+          statusSync: c.decisao === 'TOTVS' ? 'DESCARTADO_COLETOR' : 'MANTIDO_COLETOR',
+          retornoTotvs: `Decisão: ${c.decisao}`,
+          chave: { dtSaldo: c.payload?.dtSaldo, nrFicha: c.nrFicha, nrContagem: c.nrContagem, itCodigo: c.itCodigo },
+          valores: { qtdApp: c.qtdColetor ?? c.qtdApp, qtdTotvs: c.qtdTotvs },
+          payload: c.payload
+        });
       }
 
       fecharModalConflitos();
@@ -8382,7 +8637,14 @@ const App = (() => {
 
   async function limparBancoESincronizar() {
     const codEmpresa = state.session.codEmpresa || '001';
-    if (!confirm(`Limpar os dados locais da Empresa ${codEmpresa} e realizar nova carga offline?`)) return;
+    const qtdPend = await DB.getQtdPendenciasSync(codEmpresa);
+    const msgConfirm = qtdPend > 0
+      ? `ATENÇÃO: Existem ${qtdPend} pendência(s) na fila offline que ainda NÃO foram enviadas ao TOTVS!\n\nAntes de recarregar os cadastros, o histórico e a fila pendente serão preservados e o auto-backup .jsonl será descarregado.\n\nDeseja continuar mesmo assim?`
+      : `Limpar os dados de catálogo da Empresa ${codEmpresa} e realizar nova carga offline? (Histórico de auditoria e fila offline serão preservados.)`;
+    if (!confirm(msgConfirm)) return;
+    if (window.BackupManager && typeof window.BackupManager.flush === 'function') {
+      await window.BackupManager.flush({ motivo: 'PRE_LIMPEZA', forcar: true }).catch(() => {});
+    }
     await DB.clearEmpresa('item', codEmpresa);
     await DB.clearEmpresa('deposito', codEmpresa);
     await DB.clearEmpresa('localizacao', codEmpresa);
@@ -8399,6 +8661,49 @@ const App = (() => {
   // =========================================================================
   let contingenciaFmt = 'CSV';
   let contingenciaCache = [];
+  let contingenciaAuditCache = [];
+  let contingenciaConteudoCompleto = '';
+  const CONTINGENCIA_PREVIEW_LIMITE = 200;
+
+  async function atualizarCardAutoBackup() {
+    const badgeEl = document.getElementById('contingencia-autobackup-badge');
+    const pathEl = document.getElementById('contingencia-autobackup-path');
+    const metaEl = document.getElementById('contingencia-autobackup-meta');
+    if (!badgeEl || !pathEl || !metaEl) return;
+
+    if (!window.BackupManager || typeof window.BackupManager.obterStatus !== 'function') {
+      badgeEl.textContent = 'Indisponível';
+      return;
+    }
+
+    const codEmpresa = state.session.codEmpresa || '001';
+    const st = await window.BackupManager.obterStatus(codEmpresa);
+
+    if (st.ultimoErro) {
+      badgeEl.textContent = '⚠ Atenção';
+      badgeEl.style.background = '#fee2e2';
+      badgeEl.style.color = '#b91c1c';
+    } else if (st.isNative) {
+      badgeEl.textContent = `✓ Nativo (${st.gravadosEmArquivo} gravados / ${st.pendentesBackup} pend.)`;
+      badgeEl.style.background = '#dcfce7';
+      badgeEl.style.color = '#166534';
+    } else {
+      badgeEl.textContent = `PWA (${st.totalEventos} eventos no IndexedDB)`;
+      badgeEl.style.background = '#e0f2fe';
+      badgeEl.style.color = '#0369a1';
+    }
+
+    pathEl.textContent = st.isNative
+      ? `Pasta física: ${st.caminhoExibicao}`
+      : `Destino Android APK: Documents/${st.caminhoAtual}`;
+
+    const horaUltimo = st.ultimoBackupEm
+      ? new Date(st.ultimoBackupEm).toLocaleTimeString('pt-BR')
+      : 'Ainda não gravado nesta sessão';
+    metaEl.textContent = st.ultimoErro
+      ? `Erro último flush: ${st.ultimoErro}`
+      : `Último backup em arquivo: ${horaUltimo} • Auto-flush: ${st.threshold} leituras ou ${st.intervaloMin} min.`;
+  }
 
   async function abrirModalContingencia(dtSaldoParam) {
     const modal = document.getElementById('modal-contingencia');
@@ -8408,6 +8713,7 @@ const App = (() => {
 
     const historico = await DB.getHistoricoLocal(codEmpresa);
     const fichas = await DB.getAllByEmpresa('fichas_inventario', codEmpresa);
+    contingenciaAuditCache = await DB.getEventosAuditoria(codEmpresa);
 
     let movimentos = [];
 
@@ -8458,9 +8764,10 @@ const App = (() => {
     if (tituloModal) {
       tituloModal.innerHTML = dtFiltro
         ? `💾 Contingência — Inventário ${formatarDataBr(dtFiltro)}`
-        : '💾 Exportação de Contingência (Offline)';
+        : '💾 Exportação de Contingência & Auto-Backup';
     }
 
+    await atualizarCardAutoBackup();
     mudarFormatoContingencia('CSV');
     modal.style.display = 'flex';
   }
@@ -8469,47 +8776,165 @@ const App = (() => {
     document.getElementById('modal-contingencia').style.display = 'none';
   }
 
+  function gerarTextoFormatoContingencia(fmt, limitePreview = null) {
+    if (fmt === 'JSONL') {
+      const base = contingenciaAuditCache.slice().reverse();
+      const total = base.length;
+      const corte = limitePreview && total > limitePreview ? base.slice(0, limitePreview) : base;
+      const corpo = corte.map(ev => JSON.stringify(ev)).join('\n');
+      return {
+        total,
+        truncado: Boolean(limitePreview && total > limitePreview),
+        texto: corpo
+      };
+    }
+
+    const total = contingenciaCache.length;
+    const corte = limitePreview && total > limitePreview ? contingenciaCache.slice(0, limitePreview) : contingenciaCache;
+
+    if (fmt === 'CSV') {
+      const h = 'EMPRESA;FILIAL;DEPOSITO;DATA_SALDO;CONTAGEM;FICHA;ITEM;LOTE;LOCALIZ;QTD_APURADA;USUARIO;STATUS;DATA_HORA';
+      const r = corte.map(x => `${x.codEmpresa};${x.codEstabel};${x.codDepos};${x.dtSaldo};${x.nrContagem};${x.nrFicha};"${x.itCodigo}";"${x.lote || ''}";"${x.codLocaliz || ''}";${x.qtApurada};${x.codUsuario};${x.statusEnvio};${x.dtLeitura}`);
+      return {
+        total,
+        truncado: Boolean(limitePreview && total > limitePreview),
+        texto: [h, ...r].join('\n')
+      };
+    }
+
+    if (fmt === 'TXT') {
+      return {
+        total,
+        truncado: Boolean(limitePreview && total > limitePreview),
+        texto: corte.map(x => `Ficha #${x.nrFicha} | ${x.itCodigo} | Qtd: ${x.qtApurada} | Dep: ${x.codDepos} | ${x.codUsuario} | ${x.dtLeitura}`).join('\n')
+      };
+    }
+
+    return {
+      total,
+      truncado: Boolean(limitePreview && total > limitePreview),
+      texto: JSON.stringify(corte, null, 2)
+    };
+  }
+
   function mudarFormatoContingencia(fmt) {
     contingenciaFmt = fmt;
     document.querySelectorAll('.pill-contingencia-formato').forEach(b => b.classList.remove('active'));
     document.getElementById(`btn-fmt-${fmt.toLowerCase()}`)?.classList.add('active');
     const ta = document.getElementById('contingencia-textarea');
     const info = document.getElementById('contingencia-contagem-info');
-    if (info) info.textContent = `${contingenciaCache.length} registro(s)`;
+
+    const completo = gerarTextoFormatoContingencia(fmt, null);
+    contingenciaConteudoCompleto = completo.texto;
+
+    const preview = gerarTextoFormatoContingencia(fmt, CONTINGENCIA_PREVIEW_LIMITE);
+    if (info) {
+      info.textContent = preview.truncado
+        ? `${completo.total} registro(s) (prévia de ${CONTINGENCIA_PREVIEW_LIMITE}; download/cópia exporta tudo)`
+        : `${completo.total} registro(s)`;
+    }
     if (!ta) return;
 
-    if (fmt === 'CSV') {
-      const h = 'EMPRESA;FILIAL;DEPOSITO;DATA_SALDO;CONTAGEM;FICHA;ITEM;LOTE;LOCALIZ;QTD_APURADA;USUARIO;STATUS;DATA_HORA';
-      const r = contingenciaCache.map(x => `${x.codEmpresa};${x.codEstabel};${x.codDepos};${x.dtSaldo};${x.nrContagem};${x.nrFicha};"${x.itCodigo}";"${x.lote || ''}";"${x.codLocaliz || ''}";${x.qtApurada};${x.codUsuario};${x.statusEnvio};${x.dtLeitura}`);
-      ta.value = [h, ...r].join('\n');
-    } else if (fmt === 'TXT') {
-      ta.value = contingenciaCache.map(x => `Ficha #${x.nrFicha} | ${x.itCodigo} | Qtd: ${x.qtApurada} | Dep: ${x.codDepos} | ${x.codUsuario} | ${x.dtLeitura}`).join('\n');
-    } else {
-      ta.value = JSON.stringify(contingenciaCache, null, 2);
-    }
+    ta.value = preview.truncado
+      ? `${preview.texto}\n\n... [${completo.total - CONTINGENCIA_PREVIEW_LIMITE} registros adicionais ocultos na prévia para evitar travamento. Use Baixar/Compartilhar/Copiar para obter 100%.]`
+      : preview.texto;
   }
 
   async function copiarContingenciaAreaTransferencia() {
-    const ta = document.getElementById('contingencia-textarea');
-    if (!ta) return;
+    const conteudo = contingenciaConteudoCompleto || document.getElementById('contingencia-textarea')?.value || '';
+    if (!conteudo) return;
     try {
-      await navigator.clipboard.writeText(ta.value);
-      alert('✓ Copiado!');
+      await navigator.clipboard.writeText(conteudo);
+      alert('✓ Copiado com 100% dos registros!');
     } catch (e) {
-      ta.select();
-      document.execCommand('copy');
+      const ta = document.getElementById('contingencia-textarea');
+      if (ta) {
+        ta.select();
+        document.execCommand('copy');
+      }
       alert('✓ Copiado!');
     }
   }
 
-  function baixarArquivoContingencia() {
-    const ta = document.getElementById('contingencia-textarea');
-    if (!ta) return;
-    const blob = new Blob([ta.value], { type: 'text/plain;charset=utf-8' });
+  async function baixarArquivoContingencia() {
+    const completo = gerarTextoFormatoContingencia(contingenciaFmt, null);
+    const conteudo = completo.texto || contingenciaConteudoCompleto || '';
+    const alias = state.session.alias || (typeof DB !== 'undefined' && DB.getAlias ? DB.getAlias() : 'default');
+    const ext = contingenciaFmt.toLowerCase();
+    const nomeArquivo = `contingencia_${alias}_${Date.now()}.${ext}`;
+
+    if (window.BackupManager && window.BackupManager.isNativeFilesystemAvailable && window.BackupManager.isNativeFilesystemAvailable()) {
+      try {
+        const salvo = await window.BackupManager.salvarArquivoExportacao(nomeArquivo, conteudo, alias);
+        if (salvo && salvo.savedNative) {
+          await atualizarCardAutoBackup();
+          mostrarAviso(`✓ Arquivo salvo em ${salvo.directory}/${salvo.path}`, 'success');
+          alert(`✓ Arquivo salvo no aparelho!\n\nLocal: ${salvo.directory}/${salvo.path}`);
+          return;
+        }
+      } catch (eNative) {
+        console.warn('Falha ao salvar via Filesystem nativo, tentando download Web:', eNative);
+      }
+    }
+
+    const blob = new Blob([conteudo], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `contingencia_inventario_${Date.now()}.${contingenciaFmt.toLowerCase()}`;
+    a.download = nomeArquivo;
     a.click();
+  }
+
+  async function executarBackupManual() {
+    if (!window.BackupManager || typeof window.BackupManager.flush !== 'function') {
+      alert('BackupManager não inicializado.');
+      return;
+    }
+    const res = await window.BackupManager.flush({ motivo: 'MANUAL_MODAL', forcar: true });
+    const codEmpresa = state.session.codEmpresa || '001';
+    contingenciaAuditCache = await DB.getEventosAuditoria(codEmpresa);
+    await atualizarCardAutoBackup();
+    if (contingenciaFmt === 'JSONL') {
+      mudarFormatoContingencia('JSONL');
+    }
+    if (res.success) {
+      mostrarAviso(res.mensagem || 'Backup executado!', 'success');
+      if (res.modo === 'NATIVE_FILESYSTEM') {
+        alert(`✓ Backup gravado no aparelho!\n\n${res.mensagem}`);
+      } else {
+        alert(`ℹ️ ${res.mensagem}`);
+      }
+    } else {
+      alert(`⚠️ ${res.mensagem || 'Não foi possível concluir o backup.'}`);
+    }
+  }
+
+  async function compartilharBackupContingencia() {
+    if (!window.BackupManager || typeof window.BackupManager.compartilharBackup !== 'function') {
+      await baixarArquivoContingencia();
+      return;
+    }
+    const fmt = contingenciaFmt || 'JSONL';
+    const completo = gerarTextoFormatoContingencia(fmt, null);
+    const alias = state.session.alias || (typeof DB !== 'undefined' && DB.getAlias ? DB.getAlias() : 'default');
+    const codEmpresa = state.session.codEmpresa || '001';
+    const nomeFallback = `contingencia_${alias}_${window.BackupManager.obterDataLocalIso()}.${fmt.toLowerCase()}`;
+
+    try {
+      const res = await window.BackupManager.compartilharBackup({
+        formato: fmt,
+        codEmpresa,
+        conteudoFallback: completo.texto,
+        nomeFallback
+      });
+      await atualizarCardAutoBackup();
+      if (res && res.modo === 'WEB_DOWNLOAD') {
+        mostrarAviso(`Arquivo ${res.fileName} baixado (Web Share indisponível neste navegador).`, 'info');
+      } else if (res && res.success) {
+        mostrarAviso('✓ Compartilhamento de backup acionado!', 'success');
+      }
+    } catch (eShare) {
+      alert(`Não foi possível compartilhar o backup: ${eShare?.message || eShare}`);
+    }
   }
 
   function setModoVisualizacao(modo) {
@@ -8607,6 +9032,8 @@ const App = (() => {
     mudarFormatoContingencia,
     copiarContingenciaAreaTransferencia,
     baixarArquivoContingencia,
+    executarBackupManual,
+    compartilharBackupContingencia,
     setModoVisualizacao,
     alternarTelaCheia,
     temPermissaoEstoque,

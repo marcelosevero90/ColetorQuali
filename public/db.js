@@ -5,7 +5,7 @@
 // - TODAS as demais stores possuem 'codEmpresa' vinculado na chave primária composta e índice dedicado.
 
 const DB = (() => {
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   let currentAlias = (typeof localStorage !== 'undefined' && localStorage.getItem('coletor_db_alias')) || 'default';
   let dbInstance = null;
   let openingPromise = null;
@@ -184,6 +184,15 @@ const DB = (() => {
           stTransf.createIndex('dtTransf', 'dtTransf', { unique: false });
           stTransf.createIndex('criadoEm', 'criadoEm', { unique: false });
         }
+
+        // 15. audit_events (Log imutável de auditoria + controle de flush para .jsonl)
+        if (!db.objectStoreNames.contains('audit_events')) {
+          const stAudit = db.createObjectStore('audit_events', { keyPath: 'event_uuid' });
+          stAudit.createIndex('codEmpresa', 'codEmpresa', { unique: false });
+          stAudit.createIndex('backedUp', 'backedUp', { unique: false });
+          stAudit.createIndex('dtEvento', 'dtEvento', { unique: false });
+          stAudit.createIndex('modulo', 'modulo', { unique: false });
+        }
       };
 
       request.onsuccess = (event) => {
@@ -285,6 +294,16 @@ const DB = (() => {
       item.dtTransf = normalizarDataIso(item.dtTransf || new Date().toISOString().slice(0, 10));
       item.criadoEm = item.criadoEm || new Date().toISOString();
       item.atualizadoEm = new Date().toISOString();
+    } else if (storeName === 'audit_events') {
+      if (!item.event_uuid) {
+        item.event_uuid = 'EVT_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+      }
+      item.dtEvento = item.dtEvento || new Date().toISOString();
+      item.dtLocal = item.dtLocal || item.dtEvento.replace('T', ' ').slice(0, 19);
+      item.modulo = String(item.modulo || 'GERAL').trim().toUpperCase();
+      item.acao = String(item.acao || 'OPERACAO').trim().toUpperCase();
+      item.statusSync = String(item.statusSync || 'LOCAL').trim().toUpperCase();
+      item.backedUp = Number(item.backedUp) === 1 ? 1 : 0;
     }
 
     return item;
@@ -789,6 +808,96 @@ const DB = (() => {
     if (filtros.nrFicha) list = list.filter(h => String(h.nrFicha) === String(filtros.nrFicha));
     return list.sort((a, b) => (b.id_local || 0) - (a.id_local || 0));
   }
+  async function gravarEventoAuditoria(evento, codEmpresa = null) {
+    const emp = normalizarEmpresa(codEmpresa || evento?.codEmpresa || '001');
+    const reg = prepararRegistro('audit_events', { ...(evento || {}), backedUp: 0 }, emp);
+    await put('audit_events', reg, emp);
+    return reg;
+  }
+
+  async function getEventosAuditoriaPendentesBackup() {
+    const db = await openDB();
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction('audit_events', 'readonly');
+        const store = tx.objectStore('audit_events');
+        if (store.indexNames.contains('backedUp') && typeof IDBKeyRange !== 'undefined') {
+          const req = store.index('backedUp').getAll(IDBKeyRange.only(0));
+          req.onsuccess = () => {
+            const list = (req.result || []).sort((a, b) => String(a.dtEvento || '').localeCompare(String(b.dtEvento || '')));
+            resolve(list);
+          };
+          req.onerror = () => resolve([]);
+        } else {
+          const req = store.getAll();
+          req.onsuccess = () => {
+            const list = (req.result || [])
+              .filter(r => Number(r.backedUp || 0) === 0)
+              .sort((a, b) => String(a.dtEvento || '').localeCompare(String(b.dtEvento || '')));
+            resolve(list);
+          };
+          req.onerror = () => resolve([]);
+        }
+      } catch (e) {
+        resolve([]);
+      }
+    });
+  }
+
+  async function marcarEventosAuditoriaBackedUp(uuids, metaArquivo = {}) {
+    if (!Array.isArray(uuids) || uuids.length === 0) return 0;
+    const db = await openDB();
+    const agora = new Date().toISOString();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('audit_events', 'readwrite');
+      const store = tx.objectStore('audit_events');
+      let atualizados = 0;
+      uuids.forEach(uuid => {
+        const reqGet = store.get(uuid);
+        reqGet.onsuccess = () => {
+          const rec = reqGet.result;
+          if (rec) {
+            rec.backedUp = 1;
+            rec.backupPath = metaArquivo.path || rec.backupPath || '';
+            rec.backupDirectory = metaArquivo.directory || rec.backupDirectory || '';
+            rec.backedUpEm = agora;
+            store.put(rec);
+            atualizados++;
+          }
+        };
+      });
+      tx.oncomplete = () => resolve(atualizados);
+      tx.onerror = (e) => reject(e.target.error);
+    });
+  }
+
+  async function getEventosAuditoria(codEmpresa = null, filtros = {}) {
+    let list = codEmpresa ? await getAllByEmpresa('audit_events', codEmpresa) : await getAll('audit_events');
+    if (filtros.modulo) {
+      const modUp = String(filtros.modulo).trim().toUpperCase();
+      list = list.filter(ev => String(ev.modulo || '').toUpperCase() === modUp);
+    }
+    if (filtros.dtSaldo) {
+      const dtNorm = normalizarDataIso(filtros.dtSaldo);
+      list = list.filter(ev => normalizarDataIso(ev.chave?.dtSaldo || ev.payload?.dtSaldo || '') === dtNorm);
+    }
+    if (filtros.dataDia) {
+      const dia = String(filtros.dataDia).slice(0, 10);
+      list = list.filter(ev => String(ev.dtLocal || ev.dtEvento || '').slice(0, 10) === dia);
+    }
+    return list.sort((a, b) => String(b.dtEvento || '').localeCompare(String(a.dtEvento || '')));
+  }
+
+  async function getResumoAuditoria(codEmpresa = null) {
+    const list = await getEventosAuditoria(codEmpresa);
+    let pendentesBackup = 0;
+    let gravadosEmArquivo = 0;
+    for (const ev of list) {
+      if (Number(ev.backedUp || 0) === 1) gravadosEmArquivo++;
+      else pendentesBackup++;
+    }
+    return { total: list.length, pendentesBackup, gravadosEmArquivo };
+  }
 
   // Envia fila de pendências offline para os endpoints oficiais do PASOE (fcSetInventarioNovaFicha, fcSetInventarioApuracaoFicha, fcSetRequisicao, fcSetRequisDevol)
   async function integrarFilaOffline(opcoesOuEmpresa, pasoeUrlParam, authHeaderParam) {
@@ -851,6 +960,32 @@ const DB = (() => {
     let processados = 0;
     let erros = 0;
 
+    async function registrarAuditoriaSync(itemFila, statusSync, retornoTotvs, httpStatus = 200) {
+      try {
+        if (typeof window !== 'undefined' && window.BackupManager && typeof window.BackupManager.registrarEvento === 'function') {
+          const pObj = (Array.isArray(itemFila.payload?.payload) && itemFila.payload.payload[0]) || itemFila.payload || {};
+          await window.BackupManager.registrarEvento({
+            codEmpresa: emp,
+            codEstabel: pObj.codEstabel || '',
+            codUsuario: pObj.codUsuario || '',
+            modulo: 'SYNC_FILA',
+            acao: itemFila.tipo || 'DESCONHECIDO',
+            statusSync,
+            httpStatus,
+            retornoTotvs: String(retornoTotvs || ''),
+            chave: {
+              idFilaOriginal: itemFila.id_uuid,
+              nrFicha: pObj.nrFicha || null,
+              itCodigo: pObj.itCodigo || '',
+              nrRequisicao: pObj.nrRequisicao || null,
+              nrOrdProdu: pObj.nrOrdProdu || null
+            },
+            payload: itemFila.payload
+          });
+        }
+      } catch (eAudit) {}
+    }
+
     // FASE 1: Processa Inclusões de Fichas Avulsas primeiro (para garantir que a ficha passe a existir no Datasul)
     const pendentesAvulsas = pendentes.filter(p => p.tipo === 'INVENTARIO_AVULSA');
     for (const p of pendentesAvulsas) {
@@ -881,17 +1016,20 @@ const DB = (() => {
 
           await remove('fila_sync', p.id_uuid);
           processados++;
+          const msgOkAv = `Ficha Avulsa criada com sucesso no ERP! (Ficha #${nrFichaOficial || p.payload.nrFicha || ''})`;
+          await registrarAuditoriaSync(p, 'SINCRONIZADO_FILA', msgOkAv, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
             status: 'OK',
-            mensagem: `Ficha Avulsa criada com sucesso no ERP! (Ficha #${nrFichaOficial || p.payload.nrFicha || ''})`
+            mensagem: msgOkAv
           });
         } else {
           erros++;
           const msgErro = data.detailedMessage || data.message || 'Erro desconhecido ao incluir ficha avulsa';
           p.ultimoErro = msgErro;
           await put('fila_sync', p, emp);
+          await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', msgErro, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
@@ -903,6 +1041,7 @@ const DB = (() => {
         erros++;
         p.ultimoErro = err.message;
         await put('fila_sync', p, emp);
+        await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', err.message, 0);
         relatorio.push({
           id_uuid: p.id_uuid,
           tipo: p.tipo,
@@ -936,17 +1075,20 @@ const DB = (() => {
 
           await remove('fila_sync', p.id_uuid);
           processados++;
+          const msgOkAp = `Ficha #${payloadEnvio.nrFicha} apurada com sucesso no ERP!`;
+          await registrarAuditoriaSync(p, 'SINCRONIZADO_FILA', msgOkAp, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
             status: 'OK',
-            mensagem: `Ficha #${payloadEnvio.nrFicha} apurada com sucesso no ERP!`
+            mensagem: msgOkAp
           });
         } else {
           erros++;
           const msgErro = data.detailedMessage || data.message || 'Erro ao apurar ficha';
           p.ultimoErro = msgErro;
           await put('fila_sync', p, emp);
+          await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', msgErro, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
@@ -958,6 +1100,7 @@ const DB = (() => {
         erros++;
         p.ultimoErro = err.message;
         await put('fila_sync', p, emp);
+        await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', err.message, 0);
         relatorio.push({
           id_uuid: p.id_uuid,
           tipo: p.tipo,
@@ -1007,17 +1150,20 @@ const DB = (() => {
         if (isOk) {
           await remove('fila_sync', p.id_uuid);
           processados++;
+          const msgOkAt = `Atendimento Req #${nrReqLog} sincronizado com sucesso no ERP!`;
+          await registrarAuditoriaSync(p, 'SINCRONIZADO_FILA', msgOkAt, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
             status: 'OK',
-            mensagem: `Atendimento Req #${nrReqLog} sincronizado com sucesso no ERP!`
+            mensagem: msgOkAt
           });
         } else {
           erros++;
           const msgErro = data.detailedMessage || data.message || 'Erro ao efetivar atendimento no Datasul';
           p.ultimoErro = msgErro;
           await put('fila_sync', p, emp);
+          await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', msgErro, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
@@ -1029,6 +1175,7 @@ const DB = (() => {
         erros++;
         p.ultimoErro = err.message;
         await put('fila_sync', p, emp);
+        await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', err.message, 0);
         relatorio.push({
           id_uuid: p.id_uuid,
           tipo: p.tipo,
@@ -1077,17 +1224,20 @@ const DB = (() => {
         if (isOk) {
           await remove('fila_sync', p.id_uuid);
           processados++;
+          const msgOkDev = `Devolução Req #${nrReqLog} sincronizada com sucesso no ERP!`;
+          await registrarAuditoriaSync(p, 'SINCRONIZADO_FILA', msgOkDev, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
             status: 'OK',
-            mensagem: `Devolução Req #${nrReqLog} sincronizada com sucesso no ERP!`
+            mensagem: msgOkDev
           });
         } else {
           erros++;
           const msgErro = data.detailedMessage || data.message || 'Erro ao efetivar devolução no Datasul';
           p.ultimoErro = msgErro;
           await put('fila_sync', p, emp);
+          await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', msgErro, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
@@ -1099,6 +1249,7 @@ const DB = (() => {
         erros++;
         p.ultimoErro = err.message;
         await put('fila_sync', p, emp);
+        await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', err.message, 0);
         relatorio.push({
           id_uuid: p.id_uuid,
           tipo: p.tipo,
@@ -1152,11 +1303,13 @@ const DB = (() => {
               window.App.limparErroOrdem(nrOpLog);
             }
           } catch (eErr) {}
+          const msgOkOp = `Reporte OP #${nrOpLog} sincronizado com sucesso no ERP!`;
+          await registrarAuditoriaSync(p, 'SINCRONIZADO_FILA', msgOkOp, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
             status: 'OK',
-            mensagem: `Reporte OP #${nrOpLog} sincronizado com sucesso no ERP!`
+            mensagem: msgOkOp
           });
         } else {
           erros++;
@@ -1168,6 +1321,7 @@ const DB = (() => {
               window.App.salvarErroOrdem(nrOpLog, msgErro);
             }
           } catch (eErr) {}
+          await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', msgErro, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
@@ -1185,6 +1339,7 @@ const DB = (() => {
             window.App.salvarErroOrdem(nrOpLog, err.message);
           }
         } catch (eErr) {}
+        await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', err.message, 0);
         relatorio.push({
           id_uuid: p.id_uuid,
           tipo: p.tipo,
@@ -1254,17 +1409,20 @@ const DB = (() => {
             }
           } catch (eTr) {}
 
+          const msgOkTr = `Transferência Item ${itemTransf.itCodigo} efetivada com sucesso no ERP!`;
+          await registrarAuditoriaSync(p, 'SINCRONIZADO_FILA', msgOkTr, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
             status: 'OK',
-            mensagem: `Transferência Item ${itemTransf.itCodigo} efetivada com sucesso no ERP!`
+            mensagem: msgOkTr
           });
         } else {
           erros++;
           const msgErro = data.detailedMessage || data.message || 'Erro ao efetivar transferência no Datasul';
           p.ultimoErro = msgErro;
           await put('fila_sync', p, emp);
+          await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', msgErro, 200);
           relatorio.push({
             id_uuid: p.id_uuid,
             tipo: p.tipo,
@@ -1276,6 +1434,7 @@ const DB = (() => {
         erros++;
         p.ultimoErro = err.message;
         await put('fila_sync', p, emp);
+        await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', err.message, 0);
         relatorio.push({
           id_uuid: p.id_uuid,
           tipo: p.tipo,
@@ -1521,6 +1680,11 @@ const DB = (() => {
     getQtdPendenciasSync,
     gravarHistoricoContagem,
     getHistoricoLocal,
+    gravarEventoAuditoria,
+    getEventosAuditoriaPendentesBackup,
+    marcarEventosAuditoriaBackedUp,
+    getEventosAuditoria,
+    getResumoAuditoria,
     integrarFilaOffline,
     putConfig,
     getConfig,
