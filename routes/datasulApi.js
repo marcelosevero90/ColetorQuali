@@ -650,6 +650,9 @@ router.all(['/fcGetInventariosFichas', '/qdcGetInventariosFichas'], exigirBasicA
   const iNrContagem = parseInt(p.nrContagem || req.query.nrContagem || '1', 10) || 1;
   const cUsuario = (p.codUsuario || req.query.codUsuario || req.totvsUser?.codUsuario || '').trim();
   const apenasPendentes = Boolean(p.apenasPendentes || req.query.apenasPendentes === 'true');
+  const iPageSize = Math.max(0, parseInt(p.pageSize ?? req.query.pageSize ?? '0', 10) || 0);
+  const iChunk = Math.max(1, parseInt(p.chunk ?? req.query.chunk ?? '1', 10) || 1);
+  const iLastNrFicha = Math.max(0, parseInt(p.lastNrFicha ?? req.query.lastNrFicha ?? '0', 10) || 0);
 
   const paramEstoq = (db.data.param_estoq || []).find(pe => db.matchEmpresa(pe.codEmpresa, companyId));
   const consInvent = paramEstoq ? Number(paramEstoq.consInvent || 1) : 1; // 1-Saldo, 2-Contagem
@@ -718,9 +721,16 @@ router.all(['/fcGetInventariosFichas', '/qdcGetInventariosFichas'], exigirBasicA
     }
 
     return true;
-  });
+  }).sort((a, b) => Number(a.nrFicha) - Number(b.nrFicha));
 
-  const items = fichasFiltradas.map(inv => {
+  const fichasPaginaBase = iLastNrFicha > 0
+    ? fichasFiltradas.filter(inv => Number(inv.nrFicha) > iLastNrFicha)
+    : fichasFiltradas;
+
+  const hasMore = iPageSize > 0 && fichasPaginaBase.length > iPageSize;
+  const fichasPagina = iPageSize > 0 ? fichasPaginaBase.slice(0, iPageSize) : fichasPaginaBase;
+
+  const items = fichasPagina.map(inv => {
     const it = itensEmp.find(i => i.itCodigo === inv.itCodigo) || {};
     const dep = deposEmp.find(d => d.codDepos === inv.codDepos) || {};
     const loc = locsEmp.find(l => l.codEstabel === inv.codEstabel && l.codDepos === inv.codDepos && l.codLocaliz === inv.codLocaliz) || {};
@@ -766,6 +776,21 @@ router.all(['/fcGetInventariosFichas', '/qdcGetInventariosFichas'], exigirBasicA
       avulsa: Boolean(inv.avulsa)
     };
   });
+
+  if (iPageSize > 0) {
+    const lastNrFicha = items.length > 0 ? Number(items[items.length - 1].nrFicha) : iLastNrFicha;
+    return res.json({
+      chunk: iChunk,
+      pageSize: iPageSize,
+      total: items.length,
+      hasMore,
+      hasNext: hasMore,
+      lastNrFicha,
+      success: true,
+      codEmpresa: companyId,
+      items
+    });
+  }
 
   return res.json({
     items,

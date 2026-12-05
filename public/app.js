@@ -1546,6 +1546,47 @@ const App = (() => {
   // =========================================================================
   // NÍVEL 1 DO INVENTÁRIO: DATAS DE INVENTÁRIO & PARÂMETROS (fmsc-inventario)
   // =========================================================================
+  function getPrefixoMetaCargaEmpresa(codEmpresa) {
+    const alias = (typeof DB !== 'undefined' && DB.getAlias) ? DB.getAlias() : 'default';
+    const emp = DB.normalizarEmpresa(codEmpresa || state.session.codEmpresa || '001');
+    return `coletor_inv_carga_${alias}_${emp}_`;
+  }
+
+  function getChaveMetaCargaInventario(dtSaldo) {
+    const dtIso = normalizarDataIso(dtSaldo);
+    const est = String(state.session.codEstabel || '').trim();
+    return `${getPrefixoMetaCargaEmpresa()}${est}_${dtIso}`;
+  }
+
+  function lerMetaCargaInventario(dtSaldo) {
+    try {
+      const raw = localStorage.getItem(getChaveMetaCargaInventario(dtSaldo));
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function salvarMetaCargaInventario(dtSaldo, dados) {
+    try {
+      const atual = lerMetaCargaInventario(dtSaldo) || {};
+      const novo = { ...atual, ...dados };
+      localStorage.setItem(getChaveMetaCargaInventario(dtSaldo), JSON.stringify(novo));
+    } catch (e) {}
+  }
+
+  function limparMetasCargaEmpresa(codEmpresa) {
+    try {
+      const prefixo = getPrefixoMetaCargaEmpresa(codEmpresa);
+      const chaves = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefixo)) chaves.push(k);
+      }
+      chaves.forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
+  }
+
   async function renderTelaInventariosAtivos() {
     container.innerHTML = `
       <div style="display: flex; align-items: center; justify-content: space-between;">
@@ -1553,13 +1594,13 @@ const App = (() => {
         <div style="font-size: 14.5px; font-weight: 800; color: #0f172a;">Inventários (${escapeHtml(state.session.codEstabel)})</div>
         <div style="display: flex; gap: 6px;">
           <button class="btn-topbar-action" onclick="App.limparCacheInventario()" title="Limpar Cache Local">🧹</button>
-          <button class="btn-topbar-action" onclick="App.carregarInventariosAtivos(true)" title="Sincronizar com TOTVS">🔄</button>
+          <button class="btn-topbar-action" onclick="App.atualizarParametrosInventariosOnline(false)" title="Atualizar Lista de Inventários">🔄</button>
         </div>
       </div>
 
       <div style="display: flex; gap: 6px; margin-top: 4px;">
-        <button class="btn btn-secondary" style="flex: 1; padding: 9px; font-size: 12px; border: 1.5px solid #bae6fd; background: #f0f9ff; color: #0284c7;" onclick="App.sincronizarInventariosOnline()">
-          🔄 Atualizar do TOTVS
+        <button class="btn btn-secondary" style="flex: 1; padding: 9px; font-size: 12px; border: 1.5px solid #bae6fd; background: #f0f9ff; color: #0284c7;" onclick="App.atualizarParametrosInventariosOnline(false)">
+          🔄 Atualizar Lista de Inventários
         </button>
         <button class="btn btn-secondary" style="width: auto; padding: 9px 12px; font-size: 12px; border: 1.5px solid #fed7aa; background: #fff7ed; color: #c2410c;" onclick="App.limparCacheInventario()" title="Limpar dados locais desta empresa">
           🧹 Limpar
@@ -1567,20 +1608,109 @@ const App = (() => {
       </div>
 
       <div id="lista-inventarios-ativos" style="display: flex; flex-direction: column; gap: 10px;">
-        <div style="text-align: center; padding: 24px; color: #94a3b8; font-size: 12px;">Consultando inventários...</div>
+        <div style="text-align: center; padding: 24px; color: #94a3b8; font-size: 12px;">Carregando inventários salvos...</div>
       </div>
     `;
 
-    await carregarInventariosAtivos(isOnline());
+    // Abertura instantânea 100% do cache local (IndexedDB)
+    await carregarInventariosAtivos(false);
+
+    // Somente se ainda não existir nenhum inventário em cache local e estiver online,
+    // consulta apenas os parâmetros leves (fcGetInventarioParam, < 1s) sem baixar fichas pesadas.
+    if ((!state.inventariosResumo || state.inventariosResumo.length === 0) && isOnline()) {
+      await atualizarParametrosInventariosOnline(true);
+    }
   }
 
-  async function sincronizarInventariosOnline() {
+  async function atualizarParametrosInventariosOnline(silencioso = false) {
     if (!isOnline()) {
-      alert('Dispositivo sem conexão. Exibindo dados já salvos localmente (Offline-First).');
+      if (!silencioso) {
+        alert('Dispositivo offline ou em Modo Offline. Exibindo apenas os dados já salvos localmente.');
+      }
       await carregarInventariosAtivos(false);
       return;
     }
-    await carregarInventariosAtivos(true);
+
+    const codEmpresa = state.session.codEmpresa || '001';
+    mostrarLoading('Consultando Inventários', `Verificando inventários ativos na Empresa ${codEmpresa}...`);
+    try {
+      const payloadParam = {
+        codEmpresa,
+        epCodigo: codEmpresa,
+        dtSaldo: ''
+      };
+      const resP = await pasoeFetch('/fcGetInventarioParam', {
+        method: 'PUT',
+        companyId: codEmpresa,
+        headers: { 'x-timeout-ms': '30000' },
+        body: JSON.stringify({ ...payloadParam, payload: [payloadParam] })
+      });
+
+      if (!resP.ok) {
+        const errTxt = await resP.text().catch(() => '');
+        throw new Error(`HTTP ${resP.status} ao consultar fcGetInventarioParam: ${errTxt.slice(0, 180) || resP.statusText}`);
+      }
+
+      const dP = await resP.json();
+      let params = extrairLista(dP);
+
+      // Atualiza parâmetros por data ativa para trazer o nrContagAtiva mais recente do ERP
+      for (let idx = 0; idx < params.length; idx++) {
+        const dtIso = normalizarDataIso(params[idx].dtSaldo);
+        if (dtIso) {
+          try {
+            const pData = { codEmpresa, epCodigo: codEmpresa, dtSaldo: dtIso };
+            const rData = await pasoeFetch('/fcGetInventarioParam', {
+              method: 'PUT',
+              companyId: codEmpresa,
+              headers: { 'x-timeout-ms': '20000' },
+              body: JSON.stringify({ ...pData, payload: [pData] })
+            });
+            if (rData.ok) {
+              const dData = await rData.json();
+              const lData = extrairLista(dData);
+              if (lData.length > 0 && lData[0]) {
+                params[idx] = { ...params[idx], ...lData[0] };
+                if (lData[0].nrContagAtiva) {
+                  params[idx].nrContagAtiva = Number(lData[0].nrContagAtiva);
+                }
+              }
+            }
+          } catch (errPData) {
+            console.warn(`Erro ao consultar parâmetro específico para data ${dtIso}:`, errPData);
+          }
+        }
+      }
+
+      if (params.length > 0) {
+        await DB.bulkPut('fmsc_inventario', params, codEmpresa);
+      } else {
+        await DB.clearEmpresa('fmsc_inventario', codEmpresa);
+      }
+
+      await carregarInventariosAtivos(false);
+
+      if (!silencioso) {
+        if (params.length > 0) {
+          mostrarAviso('✓ Lista de inventários atualizada! Toque em "Baixar Fichas do TOTVS" no inventário desejado.', 'success');
+        } else {
+          mostrarAviso('Nenhum inventário ativo encontrado nos parâmetros do TOTVS (FMSC0102).', 'warning');
+        }
+      }
+    } catch (e) {
+      console.error('Erro ao consultar parâmetros de inventário:', e);
+      mostrarAviso(`Falha ao consultar lista de inventários: ${e.message}`, 'error');
+      if (!silencioso) {
+        alert(`Falha ao consultar lista de inventários no TOTVS:\n\n${e.message}`);
+      }
+      await carregarInventariosAtivos(false);
+    } finally {
+      ocultarLoading();
+    }
+  }
+
+  async function sincronizarInventariosOnline() {
+    await atualizarParametrosInventariosOnline(false);
   }
 
   async function limparCacheInventario() {
@@ -1593,230 +1723,21 @@ const App = (() => {
     }
     await DB.clearEmpresa('fichas_inventario', codEmpresa);
     await DB.clearEmpresa('fmsc_inventario', codEmpresa);
+    limparMetasCargaEmpresa(codEmpresa);
     state.inventariosResumo = [];
     mostrarAviso(`Cache de inventário da Empresa ${codEmpresa} foi limpo com sucesso!`, 'success');
-    await carregarInventariosAtivos(isOnline());
+    await carregarInventariosAtivos(false);
   }
 
   async function carregarInventariosAtivos(forcarOnline = false) {
+    if (forcarOnline) {
+      return atualizarParametrosInventariosOnline(false);
+    }
+
     const codEmpresa = state.session.codEmpresa || '001';
     const codEstabel = state.session.codEstabel || '';
     const listDiv = document.getElementById('lista-inventarios-ativos');
     if (!listDiv) return;
-
-    const deveBuscarOnline = (forcarOnline || state.session.alias !== 'demo') && isOnline();
-
-    if (deveBuscarOnline) {
-      if (window.DeviceControls?.adquirirTelaLigada) {
-        window.DeviceControls.adquirirTelaLigada('CARGA_INVENTARIO');
-      }
-      mostrarLoading('Consultando TOTVS', `Buscando parâmetros e fichas de inventário da Empresa ${codEmpresa}...`);
-      let houveRespostaWebservice = false;
-      let totalFichasRecebidas = 0;
-      let qtdParamRecebidos = 0;
-      let params = [];
-      let datasAtivas = [];
-
-      try {
-        // 1. Parâmetros fmsc-inventario no PASOE
-        const payloadParam = {
-          codEmpresa,
-          epCodigo: codEmpresa,
-          dtSaldo: ''
-        };
-        const resP = await pasoeFetch('/fcGetInventarioParam', {
-          method: 'PUT',
-          companyId: codEmpresa,
-          body: JSON.stringify({ ...payloadParam, payload: [payloadParam] })
-        });
-        if (resP.ok) {
-          const dP = await resP.json();
-          params = extrairLista(dP);
-          houveRespostaWebservice = true;
-          qtdParamRecebidos = params.length;
-        }
-
-        // Se params veio vazio da API, tenta obter do banco local
-        if (params.length === 0) {
-          params = await DB.getAllByEmpresa('fmsc_inventario', codEmpresa);
-        }
-
-        // Consulta específica por data ativa para trazer o nrContagAtiva e parâmetros mais frescos do ERP
-        for (let idx = 0; idx < params.length; idx++) {
-          const dtIso = normalizarDataIso(params[idx].dtSaldo);
-          if (dtIso) {
-            try {
-              const pData = { codEmpresa, epCodigo: codEmpresa, dtSaldo: dtIso };
-              const rData = await pasoeFetch('/fcGetInventarioParam', {
-                method: 'PUT',
-                companyId: codEmpresa,
-                body: JSON.stringify({ ...pData, payload: [pData] })
-              });
-              if (rData.ok) {
-                const dData = await rData.json();
-                const lData = extrairLista(dData);
-                if (lData.length > 0 && lData[0]) {
-                  params[idx] = { ...params[idx], ...lData[0] };
-                  if (lData[0].nrContagAtiva) {
-                    params[idx].nrContagAtiva = Number(lData[0].nrContagAtiva);
-                  }
-                }
-              }
-            } catch (errPData) {
-              console.warn(`Erro ao consultar parâmetro específico para data ${dtIso}:`, errPData);
-            }
-          }
-        }
-
-        if (params.length > 0) {
-          await DB.bulkPut('fmsc_inventario', params, codEmpresa);
-        } else if (houveRespostaWebservice) {
-          await DB.clearEmpresa('fmsc_inventario', codEmpresa);
-        }
-
-        datasAtivas = [...new Set(params.map(p => normalizarDataIso(p.dtSaldo)).filter(Boolean))];
-
-        // 2. Fichas de inventário (1ª, 2ª e 3ª contagens) com Detecção de Atualizações Externas no TOTVS
-        const qtdPend = await DB.getQtdPendenciasSync(codEmpresa);
-        const fichasLocaisAntes = await DB.getAllByEmpresa('fichas_inventario', codEmpresa);
-        const filaSyncLocal = await DB.getFilaSyncEmpresa(codEmpresa);
-        const setFilaApuracao = new Set(
-          filaSyncLocal.filter(p => p.status === 'Pendente' && p.tipo === 'INVENTARIO_APURACAO')
-            .map(p => normalizarChaveFicha(p.payload?.dtSaldo, p.payload?.codEstabel, p.payload?.codDepos, p.payload?.nrContagem, p.payload?.nrFicha))
-        );
-        const setFilaApuracaoSemDep = new Set(
-          filaSyncLocal.filter(p => p.status === 'Pendente' && p.tipo === 'INVENTARIO_APURACAO')
-            .map(p => normalizarChaveFichaSemDep(p.payload?.dtSaldo, p.payload?.codEstabel, p.payload?.nrContagem, p.payload?.nrFicha))
-        );
-        const mapaLocais = new Map();
-        fichasLocaisAntes.forEach(f => {
-          mapaLocais.set(normalizarChaveFicha(f.dtSaldo, f.codEstabel, f.codDepos, f.nrContagem, f.nrFicha), f);
-          mapaLocais.set(normalizarChaveFichaSemDep(f.dtSaldo, f.codEstabel, f.nrContagem, f.nrFicha), f);
-        });
-
-        const alertasAlteracaoExterna = [];
-        const datasParaBuscar = datasAtivas.length > 0 ? datasAtivas : [''];
-
-        for (const dtBusca of datasParaBuscar) {
-          for (const nrCont of [1, 2, 3]) {
-            const payloadF = {
-              codEmpresa,
-              epCodigo: codEmpresa,
-              codEstabel,
-              dtSaldo: dtBusca,
-              itCodigo: '',
-              codDepos: '',
-              codLocaliz: '',
-              lote: '',
-              codRefer: '',
-              nrContagem: nrCont,
-              codUsuario: state.session.codUsuario || '',
-              apenasPendentes: false // Busca todas para atualizar o status e detectar divergências
-            };
-            console.log(`[CARGA FICHAS] Consultando fcGetInventariosFichas: Data=${dtBusca}, Contagem=${nrCont}, Est=${codEstabel}`);
-            const resF = await pasoeFetch('/fcGetInventariosFichas', {
-              method: 'PUT',
-              companyId: codEmpresa,
-              body: JSON.stringify({ ...payloadF, payload: [payloadF] })
-            });
-            if (resF.ok) {
-              const dF = await resF.json();
-              const listaTotvs = extrairLista(dF, 'fichas');
-              const fichasR = listaTotvs.map(f => {
-                const dtIso = normalizarDataIso(f.dtSaldo) || dtBusca;
-                const codDepNorm = String(f.codDepos || '').trim().toUpperCase();
-                const codEstNorm = String(f.codEstabel || codEstabel).trim();
-                const nrFichaNum = Number(f.nrFicha);
-                const nrContNum = Number(f.nrContagem || nrCont);
-                const chave = normalizarChaveFicha(dtIso, codEstNorm, codDepNorm, nrContNum, nrFichaNum);
-                const chaveSemDep = normalizarChaveFichaSemDep(dtIso, codEstNorm, nrContNum, nrFichaNum);
-                const loc = mapaLocais.get(chave) || mapaLocais.get(chaveSemDep);
-                const temLeituraApp = Boolean(loc && (loc.pendenteSync || setFilaApuracao.has(chave) || setFilaApuracaoSemDep.has(chaveSemDep)));
-                const qtdTotvs = (f.qtApurada !== null && f.qtApurada !== undefined && f.qtApurada !== '') ? Number(f.qtApurada) : null;
-
-                if (loc && temLeituraApp) {
-                  const qtdApp = Number(loc.qtApurada);
-                  if (qtdTotvs !== null && qtdTotvs !== qtdApp) {
-                    alertasAlteracaoExterna.push({
-                      nrFicha: nrFichaNum,
-                      itCodigo: f.itCodigo,
-                      descItem: f.descItem || loc.descItem || f.itCodigo,
-                      codDepos: codDepNorm,
-                      codLocaliz: f.codLocaliz || loc.codLocaliz || '',
-                      lote: f.lote || loc.lote || '',
-                      nrContagem: nrContNum,
-                      qtdApp,
-                      qtdTotvs,
-                      usuarioTotvs: f.codConfteContag || 'ERP TOTVS'
-                    });
-                    loc.alteradaNoTotvs = true;
-                    loc.qtdTotvs = qtdTotvs;
-                    loc.usuarioTotvs = f.codConfteContag || 'ERP TOTVS';
-                  }
-                  return loc;
-                }
-                return {
-                  ...f,
-                  codEmpresa,
-                  dtSaldo: dtIso,
-                  codEstabel: codEstNorm,
-                  codDepos: codDepNorm,
-                  nrContagem: nrContNum,
-                  nrFicha: nrFichaNum,
-                  qtApurada: qtdTotvs
-                };
-              });
-
-              houveRespostaWebservice = true;
-              if (fichasR.length > 0) {
-                if (nrCont === 1 && dtBusca === datasParaBuscar[0] && qtdPend === 0) {
-                  await DB.clearEmpresa('fichas_inventario', codEmpresa);
-                }
-                await DB.bulkPut('fichas_inventario', fichasR, codEmpresa, 500);
-                totalFichasRecebidas += fichasR.length;
-
-                // Se recebeu contagem 1, garante que as rodadas 2 e 3 tenham registros base no IndexedDB
-                // caso o PASOE ainda não retorne a 2ª/3ª contagem
-                if (nrCont === 1) {
-                  const fichasR2 = fichasR.map(f => {
-                    const q2 = (f.valApurado2 !== null && f.valApurado2 !== undefined && f.valApurado2 !== '') ? Number(f.valApurado2) : null;
-                    return { ...f, nrContagem: 2, qtApurada: q2, codConfteContag: f.codConfteContag2 || '' };
-                  });
-                  const fichasR3 = fichasR.map(f => {
-                    const q3 = (f.valApurado3 !== null && f.valApurado3 !== undefined && f.valApurado3 !== '') ? Number(f.valApurado3) : null;
-                    return { ...f, nrContagem: 3, qtApurada: q3, codConfteContag: f.codConfteContag3 || '' };
-                  });
-                  await DB.bulkPut('fichas_inventario', fichasR2, codEmpresa, 500);
-                  await DB.bulkPut('fichas_inventario', fichasR3, codEmpresa, 500);
-                }
-              }
-            }
-          }
-        }
-
-        if (alertasAlteracaoExterna.length > 0) {
-          mostrarAviso(`⚠️ ATENÇÃO: ${alertasAlteracaoExterna.length} ficha(s) foram atualizadas no TOTVS enquanto você estava offline! Suas contagens foram preservadas e serão validadas ao descarregar.`, 'warning');
-          setTimeout(() => abrirModalAlertaAlteracoesTotvs(alertasAlteracaoExterna), 500);
-        } else if (forcarOnline && totalFichasRecebidas > 0) {
-          mostrarAviso(`✓ Carga concluída! ${totalFichasRecebidas} fichas de inventário sincronizadas do TOTVS.`, 'success');
-        }
-
-        // Se o Webservice respondeu normalmente e não há fichas nem parâmetros no TOTVS,
-        // limpa o cache local dessa empresa para refletir fielmente o TOTVS sem dados fake
-        if (houveRespostaWebservice && totalFichasRecebidas === 0 && qtdParamRecebidos === 0 && qtdPend === 0) {
-          await DB.clearEmpresa('fichas_inventario', codEmpresa);
-          await DB.clearEmpresa('fmsc_inventario', codEmpresa);
-        }
-      } catch (e) {
-        console.error('Falha ao atualizar inventários online:', e);
-        mostrarAviso(`Falha na sincronização: ${e.message}`, 'error');
-      } finally {
-        ocultarLoading();
-        if (window.DeviceControls?.liberarTelaLigada) {
-          window.DeviceControls.liberarTelaLigada('CARGA_INVENTARIO');
-        }
-      }
-    }
 
     // Monta resumo 100% a partir do IndexedDB da empresa e filial selecionada
     const paramsInv = await DB.getAllByEmpresa('fmsc_inventario', codEmpresa);
@@ -1863,7 +1784,7 @@ const App = (() => {
       };
     })
     .filter(r => r.nrContagAtiva !== 4) // REGRA: nr-contag-ativa = 4 (concluído) NÃO lista no App!
-    .filter(r => r.totalFichas > 0 || paramsInv.some(p => p.dtSaldo === r.dtSaldo));
+    .filter(r => r.totalFichas > 0 || paramsInv.some(p => normalizarDataIso(p.dtSaldo) === r.dtSaldo));
 
     state.inventariosResumo = resumo;
     renderCardsInventariosAtivos(resumo);
@@ -1889,7 +1810,7 @@ const App = (() => {
             • Assegure que as procedures de API (<code>fcGetInventarioParam.r</code> e <code>fcGetInventariosFichas.r</code>) estejam compiladas no PASOE.
           </div>
           <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
-            <button class="btn btn-primary" onclick="App.carregarInventariosAtivos(true)" style="width: auto; padding: 8px 16px; font-size: 12px;">
+            <button class="btn btn-primary" onclick="App.atualizarParametrosInventariosOnline(false)" style="width: auto; padding: 8px 16px; font-size: 12px;">
               🔄 Consultar Novamente
             </button>
             <button class="btn btn-secondary" onclick="App.limparCacheInventario()" style="width: auto; padding: 8px 16px; font-size: 12px;">
@@ -1905,6 +1826,37 @@ const App = (() => {
     lista.forEach(inv => {
       const isBloqueado = Number(inv.indSitInv) === 2;
       const nrAtiva = Number(inv.nrContagAtiva || 1);
+      const meta = lerMetaCargaInventario(inv.dtSaldo);
+
+      let htmlAlertaCarga = '';
+      if (meta && meta.erro) {
+        htmlAlertaCarga = `
+          <div style="background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 8px 10px; font-size: 11px; line-height: 1.4; margin-bottom: 8px;">
+            <strong>⚠️ Falha na última carga${meta.erroEm ? ` (${escapeHtml(meta.erroEm)})` : ''}:</strong> ${escapeHtml(meta.erro)}
+          </div>
+        `;
+      } else if (inv.totalFichas === 0) {
+        if (meta && meta.ultimaCargaEm) {
+          htmlAlertaCarga = `
+            <div style="background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 8px 10px; font-size: 11px; line-height: 1.4; margin-bottom: 8px;">
+              ℹ️ Última carga em <strong>${escapeHtml(meta.ultimaCargaEm)}</strong> retornou <strong>0 fichas</strong> para a Filial <strong>${escapeHtml(state.session.codEstabel)}</strong>${meta.filtroDeposito ? ` (Dep. ${escapeHtml(meta.filtroDeposito)})` : ''}.
+            </div>
+          `;
+        } else {
+          htmlAlertaCarga = `
+            <div style="background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 8px 10px; font-size: 11px; line-height: 1.4; margin-bottom: 8px;">
+              ⚠️ <strong>Fichas ainda não baixadas neste aparelho.</strong> Toque em "Baixar Fichas do TOTVS" para carregar.
+            </div>
+          `;
+        }
+      } else if (meta && meta.ultimaCargaEm) {
+        htmlAlertaCarga = `
+          <div style="background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; border-radius: 8px; padding: 7px 10px; font-size: 11px; line-height: 1.35; margin-bottom: 8px;">
+            ✓ Última carga: <strong>${escapeHtml(meta.ultimaCargaEm)}</strong> • ${Number(meta.totalBaixado || inv.totalFichas)} ficha(s)${meta.filtroDeposito ? ` • Dep. ${escapeHtml(meta.filtroDeposito)}` : ' • Todos depósitos'}
+          </div>
+        `;
+      }
+
       const card = document.createElement('div');
       card.className = 'inv-card';
       card.innerHTML = `
@@ -1925,6 +1877,8 @@ const App = (() => {
           • Tipo: <strong>${inv.indTipoInv === 2 ? 'Por Operador' : 'Por Fichas'}</strong> • Mesmo usuário: <strong>${inv.permContgUsFc ? 'Permitido' : 'Segregado'}</strong>
         </div>
 
+        ${htmlAlertaCarga}
+
         <div class="inv-stats-boxed">
           <div class="inv-stat-col">
             <div class="lbl">Fichas (${nrAtiva}ª)</div>
@@ -1940,12 +1894,373 @@ const App = (() => {
           </div>
         </div>
 
-        <button class="btn btn-primary" onclick="App.entrarNoInventario('${inv.dtSaldo}')">
-          Selecionar Depósitos ➔
-        </button>
+        <div style="display: flex; flex-direction: column; gap: 7px;">
+          <button class="btn ${inv.totalFichas === 0 ? 'btn-primary' : 'btn-secondary'}"
+                  style="${inv.totalFichas === 0 ? 'background: #0284c7; border-color: #0284c7; color: #fff;' : 'border: 1.5px solid #bae6fd; background: #f0f9ff; color: #0369a1;'}"
+                  onclick="App.abrirModalBaixarFichasInventario('${inv.dtSaldo}')">
+            ${inv.totalFichas === 0 ? '⬇️ Baixar Fichas do TOTVS' : '🔄 Atualizar Fichas do TOTVS'}
+          </button>
+          <button class="btn btn-primary" onclick="App.entrarNoInventario('${inv.dtSaldo}')">
+            Selecionar Depósitos ➔
+          </button>
+        </div>
       `;
       listDiv.appendChild(card);
     });
+  }
+
+  function fecharModalBaixarFichasInventario() {
+    const el = document.getElementById('modal-baixar-fichas-inv');
+    if (el) el.remove();
+  }
+
+  async function abrirModalBaixarFichasInventario(dtSaldo) {
+    if (!isOnline()) {
+      alert('Dispositivo offline ou em Modo Offline.\n\nDesative o Modo Offline / reconecte-se à rede para baixar fichas do TOTVS.');
+      return;
+    }
+
+    const codEmpresa = state.session.codEmpresa || '001';
+    const codEstabel = state.session.codEstabel || '';
+    const paramAtual = await DB.obterParamInventarioLocal(codEmpresa, dtSaldo);
+    const inv = (state.inventariosResumo || []).find(i => i.dtSaldo === dtSaldo) || paramAtual || {};
+    const nrAtiva = Number(paramAtual?.nrContagAtiva || inv.nrContagAtiva || 1);
+    const metaAnterior = lerMetaCargaInventario(dtSaldo);
+    const depAnterior = (metaAnterior?.filtroDeposito || '').trim().toUpperCase();
+
+    const deposMestres = await DB.getAllByEmpresa('deposito', codEmpresa);
+    const deposOrdenados = [...deposMestres]
+      .filter(d => String(d.codDepos || '').trim())
+      .sort((a, b) => String(a.codDepos).localeCompare(String(b.codDepos)));
+
+    fecharModalBaixarFichasInventario();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'modal-baixar-fichas-inv';
+    overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); z-index: 9998; display: flex; align-items: center; justify-content: center; padding: 16px;';
+
+    const optsHtml = deposOrdenados.map(d => {
+      const cod = String(d.codDepos || '').trim().toUpperCase();
+      const nome = String(d.nome || d.descricao || '').trim();
+      const sel = cod === depAnterior ? 'selected' : '';
+      return `<option value="${escapeHtml(cod)}" ${sel}>${escapeHtml(cod)}${nome && nome !== cod ? ' - ' + escapeHtml(nome) : ''}</option>`;
+    }).join('');
+
+    overlay.innerHTML = `
+      <div style="background: #fff; border-radius: 14px; max-width: 420px; width: 100%; padding: 18px; box-shadow: 0 20px 50px rgba(0,0,0,0.3); font-family: inherit;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <div style="font-size: 15px; font-weight: 800; color: #0f172a;">⬇️ Baixar Fichas do TOTVS</div>
+          <button onclick="App.fecharModalBaixarFichasInventario()" style="background: none; border: none; font-size: 18px; cursor: pointer; color: #64748b;">✕</button>
+        </div>
+
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; font-size: 12px; color: #334155; margin-bottom: 12px; line-height: 1.5;">
+          • <strong>Data do Inventário:</strong> ${escapeHtml(formatarDataBr(dtSaldo))}<br>
+          • <strong>Filial (Estabelecimento):</strong> ${escapeHtml(codEstabel || 'Todas')}<br>
+          • <strong>Rodada Ativa:</strong> ${nrAtiva}ª Contagem
+        </div>
+
+        <div style="margin-bottom: 10px;">
+          <label style="display: block; font-size: 12px; font-weight: 700; color: #0f172a; margin-bottom: 4px;">
+            Filtrar por Depósito (opcional)
+          </label>
+          <select id="mbf-depos-select" style="width: 100%; padding: 9px 10px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 13px; background: #fff; margin-bottom: 6px;">
+            <option value="">Todos os depósitos da Filial ${escapeHtml(codEstabel)}</option>
+            ${optsHtml}
+          </select>
+          <input id="mbf-depos-input" type="text" value="${escapeHtml(depAnterior)}" placeholder="Ou digite o código do depósito (ex.: ALM)" style="width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12.5px; text-transform: uppercase;" />
+        </div>
+
+        <div style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; border-radius: 8px; padding: 8px 10px; font-size: 11px; line-height: 1.45; margin-bottom: 14px;">
+          💡 Para inventários grandes (ex.: 40.000+ fichas), o download é feito em pacotes de 1.000 fichas. Filtrar por depósito agiliza ainda mais a carga e reduz o uso de memória do coletor.
+        </div>
+
+        <div style="display: flex; gap: 8px;">
+          <button class="btn btn-secondary" style="flex: 1; padding: 10px;" onclick="App.fecharModalBaixarFichasInventario()">
+            Cancelar
+          </button>
+          <button class="btn btn-primary" style="flex: 1.4; padding: 10px;" onclick="App.confirmarModalBaixarFichasInventario('${escapeHtml(dtSaldo)}')">
+            ⬇️ Iniciar Carga
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+
+    const selEl = document.getElementById('mbf-depos-select');
+    const inpEl = document.getElementById('mbf-depos-input');
+    if (selEl && inpEl) {
+      selEl.addEventListener('change', () => {
+        inpEl.value = selEl.value;
+      });
+    }
+  }
+
+  async function confirmarModalBaixarFichasInventario(dtSaldo) {
+    const inpEl = document.getElementById('mbf-depos-input');
+    const selEl = document.getElementById('mbf-depos-select');
+    const depEscolhido = String(inpEl?.value || selEl?.value || '').trim().toUpperCase();
+    fecharModalBaixarFichasInventario();
+    await baixarFichasInventario(dtSaldo, depEscolhido);
+  }
+
+  async function baixarFichasInventario(dtSaldo, codDeposFiltro = '') {
+    if (!isOnline()) {
+      alert('Dispositivo offline ou em Modo Offline. Desative o Modo Offline / reconecte-se para baixar fichas.');
+      return;
+    }
+
+    const codEmpresa = state.session.codEmpresa || '001';
+    const codEstabel = state.session.codEstabel || '';
+    const dtIsoAlvo = normalizarDataIso(dtSaldo);
+    const depFiltro = String(codDeposFiltro || '').trim().toUpperCase();
+
+    if (window.DeviceControls?.adquirirTelaLigada) {
+      window.DeviceControls.adquirirTelaLigada('CARGA_INVENTARIO');
+    }
+    mostrarLoading('Preparando Carga...', `Consultando parâmetros do inventário ${formatarDataBr(dtIsoAlvo)}...`, 5);
+
+    try {
+      // 1. Atualiza o parâmetro específico desta data para garantir nrContagAtiva atualizado
+      let paramData = await DB.obterParamInventarioLocal(codEmpresa, dtIsoAlvo);
+      const pDataPayload = { codEmpresa, epCodigo: codEmpresa, dtSaldo: dtIsoAlvo };
+      const rData = await pasoeFetch('/fcGetInventarioParam', {
+        method: 'PUT',
+        companyId: codEmpresa,
+        headers: { 'x-timeout-ms': '25000' },
+        body: JSON.stringify({ ...pDataPayload, payload: [pDataPayload] })
+      });
+      if (rData.ok) {
+        const dData = await rData.json();
+        const lData = extrairLista(dData);
+        if (lData.length > 0 && lData[0]) {
+          paramData = { ...(paramData || {}), ...lData[0], codEmpresa, dtSaldo: normalizarDataIso(lData[0].dtSaldo) || dtIsoAlvo };
+          if (lData[0].nrContagAtiva) {
+            paramData.nrContagAtiva = Number(lData[0].nrContagAtiva);
+          }
+          await DB.bulkPut('fmsc_inventario', [paramData], codEmpresa);
+        }
+      }
+
+      const nrAtiva = Number(paramData?.nrContagAtiva || paramData?.nr_contag_ativa || 1);
+      if (nrAtiva === 4) {
+        await carregarInventariosAtivos(false);
+        alert(`O inventário de ${formatarDataBr(dtIsoAlvo)} já foi concluído no TOTVS (4 - Concluído) e não está mais aberto para coleta.`);
+        return;
+      }
+      const nrCont = (nrAtiva >= 1 && nrAtiva <= 3) ? nrAtiva : 1;
+
+      // 2. Mapeia fichas locais e fila offline para preservar contagens não enviadas
+      const fichasLocaisAntes = await DB.getAllByEmpresa('fichas_inventario', codEmpresa);
+      const filaSyncLocal = await DB.getFilaSyncEmpresa(codEmpresa);
+      const setFilaApuracao = new Set(
+        filaSyncLocal.filter(p => p.status === 'Pendente' && p.tipo === 'INVENTARIO_APURACAO')
+          .map(p => normalizarChaveFicha(p.payload?.dtSaldo, p.payload?.codEstabel, p.payload?.codDepos, p.payload?.nrContagem, p.payload?.nrFicha))
+      );
+      const setFilaApuracaoSemDep = new Set(
+        filaSyncLocal.filter(p => p.status === 'Pendente' && p.tipo === 'INVENTARIO_APURACAO')
+          .map(p => normalizarChaveFichaSemDep(p.payload?.dtSaldo, p.payload?.codEstabel, p.payload?.nrContagem, p.payload?.nrFicha))
+      );
+      const mapaLocais = new Map();
+      fichasLocaisAntes.forEach(f => {
+        mapaLocais.set(normalizarChaveFicha(f.dtSaldo, f.codEstabel, f.codDepos, f.nrContagem, f.nrFicha), f);
+        mapaLocais.set(normalizarChaveFichaSemDep(f.dtSaldo, f.codEstabel, f.nrContagem, f.nrFicha), f);
+      });
+
+      const alertasAlteracaoExterna = [];
+      const chavesRecebidas = new Set();
+      const PAGE_SIZE = 1000;
+      const MAX_CHUNKS = 250;
+      let chunk = 0;
+      let lastNrFicha = 0;
+      let continuar = true;
+      let totalBaixado = 0;
+
+      // 3. Carga paginada (keyset pagination por nrFicha) apenas para a rodada ativa
+      while (continuar) {
+        chunk += 1;
+        const pct = Math.min(95, 10 + chunk * 4);
+        mostrarLoading(
+          'Baixando Fichas do TOTVS',
+          `Pacote ${chunk} • ${totalBaixado} ficha(s) carregada(s)${depFiltro ? ` (Dep. ${depFiltro})` : ''}...`,
+          pct
+        );
+
+        const payloadF = {
+          codEmpresa,
+          epCodigo: codEmpresa,
+          codEstabel,
+          dtSaldo: dtIsoAlvo,
+          itCodigo: '',
+          codDepos: depFiltro,
+          codLocaliz: '',
+          lote: '',
+          codRefer: '',
+          nrContagem: nrCont,
+          codUsuario: state.session.codUsuario || '',
+          apenasPendentes: false,
+          pageSize: PAGE_SIZE,
+          chunk,
+          lastNrFicha
+        };
+
+        console.log(`[CARGA FICHAS PAGINADA] Data=${dtIsoAlvo}, Rodada=${nrCont}, Est=${codEstabel}, Dep=${depFiltro || 'TODOS'}, Chunk=${chunk}, LastNrFicha=${lastNrFicha}`);
+        const resF = await pasoeFetch('/fcGetInventariosFichas', {
+          method: 'PUT',
+          companyId: codEmpresa,
+          headers: { 'x-timeout-ms': '55000' },
+          body: JSON.stringify({ ...payloadF, payload: [payloadF] })
+        });
+
+        if (!resF.ok) {
+          const errTxt = await resF.text().catch(() => '');
+          let msgErro = '';
+          if (resF.status === 504 || resF.status === 408) {
+            msgErro = `Tempo limite excedido (HTTP ${resF.status}) ao buscar pacote ${chunk}. Em grandes volumes, filtre por depósito ou atualize o programa fcGetInventariosFichas.p (paginado) no PASOE.`;
+          } else if (resF.status === 413) {
+            msgErro = `Volume de dados excedeu o limite de transferência (HTTP 413) no pacote ${chunk}. Atualize o fcGetInventariosFichas.p (paginado) no PASOE ou filtre por depósito.`;
+          } else if (resF.status === 502 || resF.status === 503) {
+            msgErro = `Servidor TOTVS/Proxy retornou HTTP ${resF.status} no pacote ${chunk} (timeout ou payload muito grande). Filtre por depósito ou atualize o fcGetInventariosFichas.p no PASOE.`;
+          } else {
+            msgErro = `Erro HTTP ${resF.status} no pacote ${chunk}: ${errTxt.slice(0, 180) || resF.statusText}`;
+          }
+          throw new Error(msgErro);
+        }
+
+        const dF = await resF.json();
+        const listaTotvs = extrairLista(dF, 'fichas');
+
+        const fichasR = listaTotvs.map(f => {
+          const dtIso = normalizarDataIso(f.dtSaldo) || dtIsoAlvo;
+          const codDepNorm = String(f.codDepos || '').trim().toUpperCase();
+          const codEstNorm = String(f.codEstabel || codEstabel).trim();
+          const nrFichaNum = Number(f.nrFicha);
+          const nrContNum = Number(f.nrContagem || nrCont);
+          const chave = normalizarChaveFicha(dtIso, codEstNorm, codDepNorm, nrContNum, nrFichaNum);
+          const chaveSemDep = normalizarChaveFichaSemDep(dtIso, codEstNorm, nrContNum, nrFichaNum);
+          chavesRecebidas.add(chave);
+
+          const loc = mapaLocais.get(chave) || mapaLocais.get(chaveSemDep);
+          const temLeituraApp = Boolean(loc && (loc.pendenteSync || setFilaApuracao.has(chave) || setFilaApuracaoSemDep.has(chaveSemDep)));
+          const qtdTotvs = (f.qtApurada !== null && f.qtApurada !== undefined && f.qtApurada !== '') ? Number(f.qtApurada) : null;
+
+          if (loc && temLeituraApp) {
+            const qtdApp = Number(loc.qtApurada);
+            if (qtdTotvs !== null && qtdTotvs !== qtdApp) {
+              alertasAlteracaoExterna.push({
+                nrFicha: nrFichaNum,
+                itCodigo: f.itCodigo,
+                descItem: f.descItem || loc.descItem || f.itCodigo,
+                codDepos: codDepNorm,
+                codLocaliz: f.codLocaliz || loc.codLocaliz || '',
+                lote: f.lote || loc.lote || '',
+                nrContagem: nrContNum,
+                qtdApp,
+                qtdTotvs,
+                usuarioTotvs: f.codConfteContag || 'ERP TOTVS'
+              });
+              loc.alteradaNoTotvs = true;
+              loc.qtdTotvs = qtdTotvs;
+              loc.usuarioTotvs = f.codConfteContag || 'ERP TOTVS';
+            }
+            return loc;
+          }
+
+          return {
+            ...f,
+            codEmpresa,
+            dtSaldo: dtIso,
+            codEstabel: codEstNorm,
+            codDepos: codDepNorm,
+            nrContagem: nrContNum,
+            nrFicha: nrFichaNum,
+            qtApurada: qtdTotvs
+          };
+        });
+
+        if (fichasR.length > 0) {
+          await DB.bulkPut('fichas_inventario', fichasR, codEmpresa, 500);
+          totalBaixado += fichasR.length;
+        }
+
+        const hasMore = Boolean(dF && (dF.hasMore === true || dF.hasNext === true));
+        const nextLast = Number(dF?.lastNrFicha ?? (fichasR.length > 0 ? fichasR[fichasR.length - 1].nrFicha : 0));
+
+        if (!hasMore || listaTotvs.length === 0 || nextLast <= lastNrFicha || chunk >= MAX_CHUNKS) {
+          continuar = false;
+        } else {
+          lastNrFicha = nextLast;
+        }
+      }
+
+      // 4. Remove apenas fichas obsoletas do mesmo escopo baixado (sem apagar outros inventários/depósitos)
+      mostrarLoading('Finalizando Carga...', `Validando ${totalBaixado} ficha(s) no banco local...`, 98);
+      for (const f of fichasLocaisAntes) {
+        const dtLoc = normalizarDataIso(f.dtSaldo);
+        const estLoc = String(f.codEstabel || '').trim();
+        const depLoc = String(f.codDepos || '').trim().toUpperCase();
+        const contLoc = Number(f.nrContagem || 1);
+        const fichaLoc = Number(f.nrFicha);
+
+        const mesmoEscopo = (
+          dtLoc === dtIsoAlvo &&
+          (!codEstabel || estLoc === String(codEstabel).trim()) &&
+          contLoc === nrCont &&
+          (!depFiltro || depLoc === depFiltro)
+        );
+        if (!mesmoEscopo) continue;
+
+        const chave = normalizarChaveFicha(dtLoc, estLoc, depLoc, contLoc, fichaLoc);
+        const chaveSemDep = normalizarChaveFichaSemDep(dtLoc, estLoc, contLoc, fichaLoc);
+        const temPend = Boolean(f.pendenteSync || setFilaApuracao.has(chave) || setFilaApuracaoSemDep.has(chaveSemDep));
+
+        if (!chavesRecebidas.has(chave) && !temPend) {
+          await DB.remove('fichas_inventario', [
+            DB.normalizarEmpresa(codEmpresa),
+            dtLoc,
+            estLoc,
+            depLoc,
+            contLoc,
+            fichaLoc
+          ]);
+        }
+      }
+
+      // 5. Persiste metadados de sucesso e atualiza tela
+      salvarMetaCargaInventario(dtIsoAlvo, {
+        ultimaCargaEm: new Date().toLocaleString('pt-BR'),
+        totalBaixado,
+        pacotes: chunk,
+        filtroDeposito: depFiltro,
+        erro: null,
+        erroEm: null
+      });
+
+      await carregarInventariosAtivos(false);
+
+      if (alertasAlteracaoExterna.length > 0) {
+        mostrarAviso(`⚠️ ATENÇÃO: ${alertasAlteracaoExterna.length} ficha(s) foram atualizadas no TOTVS enquanto você estava offline! Suas contagens foram preservadas.`, 'warning');
+        setTimeout(() => abrirModalAlertaAlteracoesTotvs(alertasAlteracaoExterna), 400);
+      } else if (totalBaixado > 0) {
+        mostrarAviso(`✓ Carga concluída! ${totalBaixado} ficha(s) baixada(s) em ${chunk} pacote(s)${depFiltro ? ` (Depósito ${depFiltro})` : ''}.`, 'success');
+      } else {
+        mostrarAviso(`⚠️ Carga concluída com 0 fichas ativas no TOTVS para a Filial ${codEstabel}${depFiltro ? ` / Depósito ${depFiltro}` : ''}.`, 'warning');
+      }
+    } catch (e) {
+      console.error('Falha ao baixar fichas do inventário:', e);
+      salvarMetaCargaInventario(dtIsoAlvo, {
+        erro: e.message,
+        erroEm: new Date().toLocaleString('pt-BR')
+      });
+      await carregarInventariosAtivos(false);
+      mostrarAviso(`Falha ao baixar fichas: ${e.message}`, 'error');
+      alert(`⚠️ Falha ao baixar fichas do inventário ${formatarDataBr(dtIsoAlvo)}:\n\n${e.message}`);
+    } finally {
+      ocultarLoading();
+      if (window.DeviceControls?.liberarTelaLigada) {
+        window.DeviceControls.liberarTelaLigada('CARGA_INVENTARIO');
+      }
+    }
   }
 
   
@@ -2052,6 +2367,16 @@ const App = (() => {
     const paramAtual = await DB.obterParamInventarioLocal(codEmpresa, dtSaldo);
     const inv = state.inventariosResumo.find(i => i.dtSaldo === dtSaldo) || paramAtual;
     if (!inv) return;
+    if (Number(inv.totalFichas || 0) === 0) {
+      if (isOnline()) {
+        if (confirm(`O inventário ${formatarDataBr(dtSaldo)} ainda não tem fichas baixadas neste aparelho.\n\nDeseja baixar as fichas do TOTVS agora?`)) {
+          await abrirModalBaixarFichasInventario(dtSaldo);
+        }
+      } else {
+        alert('Não há fichas baixadas localmente para este inventário. Conecte-se ao TOTVS e toque em "Baixar Fichas do TOTVS".');
+      }
+      return;
+    }
     if (paramAtual) {
       inv.nrContagAtiva = Number(paramAtual.nrContagAtiva || paramAtual.nr_contag_ativa || inv.nrContagAtiva || 1);
       inv.indSitInv = Number(paramAtual.indSitInv || inv.indSitInv || 1);
@@ -9209,6 +9534,11 @@ const App = (() => {
     logoff,
     entrarNoInventario,
     carregarInventariosAtivos,
+    atualizarParametrosInventariosOnline,
+    abrirModalBaixarFichasInventario,
+    fecharModalBaixarFichasInventario,
+    confirmarModalBaixarFichasInventario,
+    baixarFichasInventario,
     sincronizarInventariosOnline,
     limparCacheInventario,
     trocarRodadaContagem,
