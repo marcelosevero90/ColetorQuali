@@ -75,8 +75,10 @@ const App = (() => {
     historicoContagens: [],
     pesquisaInterna: {
       tipo: null,
+      origem: null,
       dados: [],
-      filtrados: []
+      filtrados: [],
+      carregando: false
     },
     telaAtual: 'login',
     modoVisualizacao: 'app'
@@ -3136,7 +3138,7 @@ const App = (() => {
           </div>
         </div>
 
-        <button class="btn btn-primary" onclick="App.confirmarFichaAvulsa()" style="font-weight: 800; font-size: 13px; padding: 11px;">
+        <button type="button" id="btn-confirmar-ficha-avulsa" class="btn btn-primary" onclick="App.confirmarFichaAvulsa()" style="font-weight: 800; font-size: 13px; padding: 11px;">
           ➕ INCLUIR FICHA AVULSA (1ª CONTAGEM) NO TOTVS
         </button>
       </div>
@@ -3283,7 +3285,10 @@ const App = (() => {
     }
   }
 
+  let incluindoFichaAvulsa = false;
+
   async function confirmarFichaAvulsa() {
+    if (incluindoFichaAvulsa) return;
     const dep = state.depositoSelecionado;
     const inv = state.inventarioSelecionado;
     const codEmpresa = state.session.codEmpresa || '001';
@@ -3315,176 +3320,262 @@ const App = (() => {
       return;
     }
 
-    // Tratamento e Fallback inteligente para Validade do Lote (evita rejeição da boin157q01)
-    if (dtValiLote) {
-      dtValiLote = normalizarDataIso(dtValiLote);
-    }
-    if (lote && !dtValiLote) {
-      const matchLote = await DB.obterLoteExato(codEmpresa, state.session.codEstabel || '', itCodigo, lote);
-      if (matchLote?.dtValiLote) {
-        dtValiLote = normalizarDataIso(matchLote.dtValiLote);
-      } else {
-        dtValiLote = '9999-12-31';
-      }
+    incluindoFichaAvulsa = true;
+    const btnIncluir = document.getElementById('btn-confirmar-ficha-avulsa');
+    const btnTextoOriginal = btnIncluir ? btnIncluir.innerHTML : '';
+    if (btnIncluir) {
+      btnIncluir.disabled = true;
+      btnIncluir.style.opacity = '0.65';
+      btnIncluir.innerHTML = '⏳ Incluindo ficha avulsa...';
     }
 
-    const payload = {
-      codEmpresa,
-      dtSaldo: inv.dtSaldo,
-      codEstabel: state.session.codEstabel,
-      codDepos: dep.codDepos,
-      codLocaliz,
-      lote,
-      codRefer,
-      dtValiLote,
-      itCodigo,
-      nrContagem: 1, // Inclusão de novas fichas deve ser enviada sempre na contagem = 1
-      qtApurada: qtd,
-      vlMaterial,
-      vlMob,
-      vlGgf,
-      codUsuario: state.session.codUsuario,
-      codMobile: state.session.codMobile
-    };
-
-    let nrFichaGerada = null;
-    let sincronizado = false;
-
-    if (isOnline()) {
-      try {
-        const res = await pasoeFetch('/fcSetInventarioNovaFicha', {
-          method: 'PUT',
-          companyId: codEmpresa,
-          body: JSON.stringify({ ...payload, payload: [payload] })
-        });
-        const data = await res.json();
-        if (data.type === 'ERROR' || data.success === false) {
-          const msgAvErr = data.message || data.detailedMessage || 'Erro TOTVS ao criar ficha avulsa';
-          await registrarAuditoriaSafe({
-            codEmpresa,
-            codEstabel: payload.codEstabel,
-            codUsuario: payload.codUsuario,
-            modulo: 'INVENTARIO',
-            acao: 'NOVA_FICHA_AVULSA',
-            statusSync: 'ERRO_TOTVS',
-            httpStatus: res.status || 200,
-            retornoTotvs: msgAvErr,
-            chave: { dtSaldo: payload.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrContagem: 1, itCodigo: payload.itCodigo },
-            valores: { qtApurada: qtd },
-            payload
-          });
-          mostrarAviso(`Erro TOTVS: ${msgAvErr}`, 'error');
-          return;
-        }
-        nrFichaGerada = Number(data.nrFicha || data.message) || null;
-        sincronizado = true;
-      } catch (e) {
-        console.warn('Offline na criação de ficha avulsa:', e.message);
-      }
-    }
-
-    const fichasEmp = await DB.getAllByEmpresa('fichas_inventario', codEmpresa);
-    const localMax = fichasEmp.filter(f => f.dtSaldo === inv.dtSaldo).reduce((m, f) => Math.max(m, Number(f.nrFicha || 0)), 0);
-    const nrFichaFinal = nrFichaGerada || (localMax + 1);
-    const matchIt = await DB.obterItemExato(itCodigo, codEmpresa);
-
-    const novaFicha = {
-      codEmpresa,
-      nrFicha: nrFichaFinal,
-      dtSaldo: inv.dtSaldo,
-      codEstabel: payload.codEstabel,
-      codDepos: payload.codDepos,
-      codLocaliz,
-      lote,
-      codRefer,
-      itCodigo: matchIt?.item?.itCodigo || itCodigo,
-      descItem: matchIt?.item?.descItem || itCodigo,
-      un: matchIt?.item?.un || 'UN',
-      qtidadeAtu: 0,
-      qtApurada: qtd,
-      valApurado1: qtd,
-      valApurado2: null,
-      valApurado3: null,
-      codConfteContag1: payload.codUsuario,
-      nrContagem: 1, // Sempre gravado na 1ª contagem
-      situacao: 4,
-      dtValiLote,
-      avulsa: true,
-      sincronizado,
-      pendenteSync: !sincronizado
-    };
-
-    await DB.put('fichas_inventario', novaFicha, codEmpresa);
-    if (!sincronizado) {
-      await DB.adicionarFilaSync('INVENTARIO_AVULSA', payload, codEmpresa);
-    }
-
-    await DB.gravarHistoricoContagem({
-      codEmpresa,
-      dtSaldo: inv.dtSaldo,
-      codEstabel: payload.codEstabel,
-      codDepos: payload.codDepos,
-      nrFicha: nrFichaFinal,
-      itCodigo: novaFicha.itCodigo,
-      descItem: novaFicha.descItem,
-      lote,
-      codLocaliz,
-      codRefer,
-      nrContagem: 1,
-      qtApurada: qtd,
-      qtContabil: 0,
-      divergencia: qtd,
-      codUsuario: payload.codUsuario,
-      codMobile: state.session.codMobile,
-      statusEnvio: sincronizado ? 'Sincronizado' : 'Pendente Offline'
-    }, codEmpresa);
-
-    await registrarAuditoriaSafe({
-      codEmpresa,
-      codEstabel: payload.codEstabel,
-      codUsuario: payload.codUsuario,
-      modulo: 'INVENTARIO',
-      acao: 'NOVA_FICHA_AVULSA',
-      statusSync: sincronizado ? 'SINCRONIZADO' : 'PENDENTE_OFFLINE',
-      httpStatus: sincronizado ? 200 : null,
-      retornoTotvs: sincronizado ? `Ficha avulsa #${nrFichaFinal} criada no TOTVS` : `Ficha avulsa #${nrFichaFinal} salva offline`,
-      chave: { dtSaldo: inv.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrFicha: nrFichaFinal, nrContagem: 1, itCodigo: novaFicha.itCodigo },
-      valores: { qtApurada: qtd },
-      payload
-    });
-
-    Scanner.tocarBeep();
-    atualizarBadgePendencias();
-    mostrarAviso(
-      sincronizado ? `Ficha avulsa #${nrFichaFinal} criada com sucesso no TOTVS!` : `Ficha avulsa #${nrFichaFinal} salva localmente (Modo Offline).`,
-      sincronizado ? 'success' : 'info'
+    mostrarLoading(
+      isOnline() ? 'Incluindo Ficha Avulsa no TOTVS...' : 'Salvando Ficha Avulsa Offline...',
+      isOnline() ? 'Aguardando retorno do Webservice (fcSetInventarioNovaFicha)...' : 'Gravando no banco local do coletor...'
     );
 
-    // Limpar os campos do formulário para o operador bipar o próximo item
-    const elItem = document.getElementById('avulsa-item');
-    const elDesc = document.getElementById('avulsa-desc-item');
-    const elQtd = document.getElementById('avulsa-qtd');
-    const elLote = document.getElementById('avulsa-lote');
-    const elDtValid = document.getElementById('avulsa-dt-valid');
-    const elRef = document.getElementById('avulsa-refer');
-    if (elItem) elItem.value = '';
-    if (elDesc) elDesc.textContent = '-';
-    if (elQtd) elQtd.value = '';
-    if (elLote) elLote.value = '';
-    if (elDtValid) elDtValid.value = '';
-    if (elRef) elRef.value = '';
+    try {
+      // Tratamento e Fallback inteligente para Validade do Lote (evita rejeição da boin157q01)
+      if (dtValiLote) {
+        dtValiLote = normalizarDataIso(dtValiLote);
+      }
+      if (lote && !dtValiLote) {
+        const matchLote = await DB.obterLoteExato(codEmpresa, state.session.codEstabel || '', itCodigo, lote);
+        if (matchLote?.dtValiLote) {
+          dtValiLote = normalizarDataIso(matchLote.dtValiLote);
+        } else {
+          dtValiLote = '9999-12-31';
+        }
+      }
 
-    // Permanecer no fluxo de ficha avulsa e atualizar a lista de avulsas na tela
-    renderTelaInventarioAvulsa();
+      const payload = {
+        codEmpresa,
+        dtSaldo: inv.dtSaldo,
+        codEstabel: state.session.codEstabel,
+        codDepos: dep.codDepos,
+        codLocaliz,
+        lote,
+        codRefer,
+        dtValiLote,
+        itCodigo,
+        nrContagem: 1, // Inclusão de novas fichas deve ser enviada sempre na contagem = 1
+        qtApurada: qtd,
+        vlMaterial,
+        vlMob,
+        vlGgf,
+        codUsuario: state.session.codUsuario,
+        codMobile: state.session.codMobile
+      };
+
+      let nrFichaGerada = null;
+      let sincronizado = false;
+
+      if (isOnline()) {
+        try {
+          const res = await pasoeFetch('/fcSetInventarioNovaFicha', {
+            method: 'PUT',
+            companyId: codEmpresa,
+            body: JSON.stringify({ ...payload, payload: [payload] })
+          });
+          const data = await res.json();
+          if (data.type === 'ERROR' || data.success === false) {
+            const msgAvErr = data.message || data.detailedMessage || 'Erro TOTVS ao criar ficha avulsa';
+            await registrarAuditoriaSafe({
+              codEmpresa,
+              codEstabel: payload.codEstabel,
+              codUsuario: payload.codUsuario,
+              modulo: 'INVENTARIO',
+              acao: 'NOVA_FICHA_AVULSA',
+              statusSync: 'ERRO_TOTVS',
+              httpStatus: res.status || 200,
+              retornoTotvs: msgAvErr,
+              chave: { dtSaldo: payload.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrContagem: 1, itCodigo: payload.itCodigo },
+              valores: { qtApurada: qtd },
+              payload
+            });
+            mostrarAviso(`Erro TOTVS: ${msgAvErr}`, 'error');
+            return;
+          }
+          nrFichaGerada = Number(data.nrFicha || data.message) || null;
+          sincronizado = true;
+        } catch (e) {
+          console.warn('Offline na criação de ficha avulsa:', e.message);
+        }
+      }
+
+      const fichasEmp = await DB.getAllByEmpresa('fichas_inventario', codEmpresa);
+      const localMax = fichasEmp.filter(f => f.dtSaldo === inv.dtSaldo).reduce((m, f) => Math.max(m, Number(f.nrFicha || 0)), 0);
+      const nrFichaFinal = nrFichaGerada || (localMax + 1);
+      const matchIt = await DB.obterItemExato(itCodigo, codEmpresa);
+
+      const novaFicha = {
+        codEmpresa,
+        nrFicha: nrFichaFinal,
+        dtSaldo: inv.dtSaldo,
+        codEstabel: payload.codEstabel,
+        codDepos: payload.codDepos,
+        codLocaliz,
+        lote,
+        codRefer,
+        itCodigo: matchIt?.item?.itCodigo || itCodigo,
+        descItem: matchIt?.item?.descItem || itCodigo,
+        un: matchIt?.item?.un || 'UN',
+        qtidadeAtu: 0,
+        qtApurada: qtd,
+        valApurado1: qtd,
+        valApurado2: null,
+        valApurado3: null,
+        codConfteContag1: payload.codUsuario,
+        nrContagem: 1, // Sempre gravado na 1ª contagem
+        situacao: 4,
+        dtValiLote,
+        avulsa: true,
+        sincronizado,
+        pendenteSync: !sincronizado
+      };
+
+      await DB.put('fichas_inventario', novaFicha, codEmpresa);
+      if (!sincronizado) {
+        await DB.adicionarFilaSync('INVENTARIO_AVULSA', payload, codEmpresa);
+      }
+
+      await DB.gravarHistoricoContagem({
+        codEmpresa,
+        dtSaldo: inv.dtSaldo,
+        codEstabel: payload.codEstabel,
+        codDepos: payload.codDepos,
+        nrFicha: nrFichaFinal,
+        itCodigo: novaFicha.itCodigo,
+        descItem: novaFicha.descItem,
+        lote,
+        codLocaliz,
+        codRefer,
+        nrContagem: 1,
+        qtApurada: qtd,
+        qtContabil: 0,
+        divergencia: qtd,
+        codUsuario: payload.codUsuario,
+        codMobile: state.session.codMobile,
+        statusEnvio: sincronizado ? 'Sincronizado' : 'Pendente Offline'
+      }, codEmpresa);
+
+      await registrarAuditoriaSafe({
+        codEmpresa,
+        codEstabel: payload.codEstabel,
+        codUsuario: payload.codUsuario,
+        modulo: 'INVENTARIO',
+        acao: 'NOVA_FICHA_AVULSA',
+        statusSync: sincronizado ? 'SINCRONIZADO' : 'PENDENTE_OFFLINE',
+        httpStatus: sincronizado ? 200 : null,
+        retornoTotvs: sincronizado ? `Ficha avulsa #${nrFichaFinal} criada no TOTVS` : `Ficha avulsa #${nrFichaFinal} salva offline`,
+        chave: { dtSaldo: inv.dtSaldo, codEstabel: payload.codEstabel, codDepos: payload.codDepos, nrFicha: nrFichaFinal, nrContagem: 1, itCodigo: novaFicha.itCodigo },
+        valores: { qtApurada: qtd },
+        payload
+      });
+
+      Scanner.tocarBeep();
+      atualizarBadgePendencias();
+      mostrarAviso(
+        sincronizado ? `Ficha avulsa #${nrFichaFinal} criada com sucesso no TOTVS!` : `Ficha avulsa #${nrFichaFinal} salva localmente (Modo Offline).`,
+        sincronizado ? 'success' : 'info'
+      );
+
+      // Limpar os campos do formulário para o operador bipar o próximo item
+      const elItem = document.getElementById('avulsa-item');
+      const elDesc = document.getElementById('avulsa-desc-item');
+      const elQtd = document.getElementById('avulsa-qtd');
+      const elLote = document.getElementById('avulsa-lote');
+      const elDtValid = document.getElementById('avulsa-dt-valid');
+      const elRef = document.getElementById('avulsa-refer');
+      if (elItem) elItem.value = '';
+      if (elDesc) elDesc.textContent = '-';
+      if (elQtd) elQtd.value = '';
+      if (elLote) elLote.value = '';
+      if (elDtValid) elDtValid.value = '';
+      if (elRef) elRef.value = '';
+
+      // Permanecer no fluxo de ficha avulsa e atualizar a lista de avulsas na tela
+      renderTelaInventarioAvulsa();
+    } catch (eGeral) {
+      mostrarAviso(`Falha ao incluir ficha avulsa: ${eGeral?.message || eGeral}`, 'error');
+    } finally {
+      incluindoFichaAvulsa = false;
+      ocultarLoading();
+      const btnAtual = document.getElementById('btn-confirmar-ficha-avulsa');
+      if (btnAtual) {
+        btnAtual.disabled = false;
+        btnAtual.style.opacity = '';
+        btnAtual.innerHTML = btnTextoOriginal || '➕ INCLUIR FICHA AVULSA (1ª CONTAGEM) NO TOTVS';
+      }
+    }
   }
 
 
   // =========================================================================
   // MODAIS DE PESQUISA RÁPIDA NO BANCO LOCAL (ITEM, LOCALIZ, LOTE, REFERÊNCIA)
   // =========================================================================
-  async function abrirPesquisaItemInterna(origem = 'avulsa') {
+  let pesquisaInternaReqId = 0;
+
+  function iniciarCarregamentoPesquisaInterna(titulo, subtitulo, termo, mensagem) {
     const modal = document.getElementById('modal-pesquisa-interna');
-    if (!modal) return;
+    if (!modal) return null;
+    const reqId = ++pesquisaInternaReqId;
+
+    state.pesquisaInterna = { tipo: null, origem: null, dados: [], filtrados: [], carregando: true };
+
+    const titleEl = document.getElementById('mpi-title');
+    const subEl = document.getElementById('mpi-subtitle');
+    const inpEl = document.getElementById('mpi-input-busca');
+    const badgeEl = document.getElementById('mpi-count-badge');
+    const listaEl = document.getElementById('mpi-lista-scroll');
+
+    if (titleEl) titleEl.textContent = titulo;
+    if (subEl) subEl.textContent = subtitulo;
+    if (inpEl) {
+      inpEl.value = termo || '';
+      inpEl.disabled = true;
+    }
+    if (badgeEl) badgeEl.textContent = 'Carregando...';
+    if (listaEl) {
+      listaEl.style.pointerEvents = 'none';
+      listaEl.style.opacity = '0.85';
+      listaEl.innerHTML = `
+        <div style="text-align: center; padding: 28px 14px; color: #0369a1;">
+          <div class="loading-spinner" style="margin: 0 auto 10px auto; width: 28px; height: 28px; border-width: 3px; border-top-color: #0284c7;"></div>
+          <div style="font-size: 12.5px; font-weight: 800;">${escapeHtml(mensagem || 'Carregando registros...')}</div>
+          <div style="font-size: 11px; color: #64748b; margin-top: 3px;">Grid bloqueado até concluir a consulta para evitar seleção incorreta.</div>
+        </div>
+      `;
+    }
+
+    modal.style.display = 'flex';
+    return reqId;
+  }
+
+  function finalizarCarregamentoPesquisaInterna(reqId, tipo, origem, dados) {
+    if (reqId !== pesquisaInternaReqId) return;
+    const inpEl = document.getElementById('mpi-input-busca');
+    const listaEl = document.getElementById('mpi-lista-scroll');
+
+    if (inpEl) inpEl.disabled = false;
+    if (listaEl) {
+      listaEl.style.pointerEvents = '';
+      listaEl.style.opacity = '';
+    }
+
+    state.pesquisaInterna = {
+      tipo,
+      origem,
+      dados: Array.isArray(dados) ? dados : [],
+      filtrados: Array.isArray(dados) ? dados : [],
+      carregando: false
+    };
+
+    renderListaPesquisaInterna();
+    setTimeout(() => document.getElementById('mpi-input-busca')?.focus(), 80);
+  }
+
+  async function abrirPesquisaItemInterna(origem = 'avulsa') {
     const codEmpresa = state.session.codEmpresa || '001';
     let termo = '';
     if (origem === 'transf_saida') {
@@ -3493,42 +3584,44 @@ const App = (() => {
       termo = document.getElementById('avulsa-item')?.value.trim() || '';
     }
 
-    document.getElementById('mpi-title').textContent = `🔍 Pesquisar Item (Emp ${codEmpresa})`;
-    document.getElementById('mpi-subtitle').textContent = 'Busca rápida offline por código, EAN ou descrição:';
-    document.getElementById('mpi-input-busca').value = termo;
-    modal.style.display = 'flex';
+    const reqId = iniciarCarregamentoPesquisaInterna(
+      `🔍 Pesquisar Item (Emp ${codEmpresa})`,
+      'Busca rápida offline por código, EAN ou descrição:',
+      termo,
+      'Consultando catálogo de itens...'
+    );
+    if (!reqId) return;
 
-    let itens = await DB.buscarItensLocal(termo, codEmpresa, 60);
+    let itens = [];
+    try {
+      itens = await DB.buscarItensLocal(termo, codEmpresa, 60);
 
-    // Se o banco local estiver vazio para esta empresa e o coletor estiver online, faz busca online de fallback
-    if (itens.length === 0 && isOnline()) {
-      try {
-        const payloadItem = { codEstabel: state.session.codEstabel || '', itCodigo: termo, descItem: '' };
-        const res = await pasoeFetch('/fcGetItem', {
-          method: 'PUT',
-          body: JSON.stringify({ ...payloadItem, payload: [payloadItem] })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const listaRemota = extrairLista(data, 'itens');
-          if (listaRemota.length > 0) {
-            await DB.bulkPut('item', listaRemota, codEmpresa, 200);
-            itens = listaRemota.slice(0, 60);
+      // Se o banco local estiver vazio para esta empresa e o coletor estiver online, faz busca online de fallback
+      if (itens.length === 0 && isOnline()) {
+        try {
+          const payloadItem = { codEstabel: state.session.codEstabel || '', itCodigo: termo, descItem: '' };
+          const res = await pasoeFetch('/fcGetItem', {
+            method: 'PUT',
+            body: JSON.stringify({ ...payloadItem, payload: [payloadItem] })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const listaRemota = extrairLista(data, 'itens');
+            if (listaRemota.length > 0) {
+              await DB.bulkPut('item', listaRemota, codEmpresa, 200);
+              itens = listaRemota.slice(0, 60);
+            }
           }
+        } catch (e) {
+          console.warn('Fallback fcGetItem online falhou:', e.message);
         }
-      } catch (e) {
-        console.warn('Fallback fcGetItem online falhou:', e.message);
       }
+    } finally {
+      finalizarCarregamentoPesquisaInterna(reqId, 'ITEM', origem, itens);
     }
-
-    state.pesquisaInterna = { tipo: 'ITEM', origem, dados: itens, filtrados: itens };
-    renderListaPesquisaInterna();
-    setTimeout(() => document.getElementById('mpi-input-busca')?.focus(), 80);
   }
 
   async function abrirPesquisaLocalizInterna(origem = 'avulsa', codDeposParam = '') {
-    const modal = document.getElementById('modal-pesquisa-interna');
-    if (!modal) return;
     const codEmpresa = state.session.codEmpresa || '001';
     const codEstabel = state.session.codEstabel || '';
     let codDepos = codDeposParam;
@@ -3545,42 +3638,44 @@ const App = (() => {
       termo = document.getElementById('avulsa-localiz')?.value.trim() || '';
     }
 
-    document.getElementById('mpi-title').textContent = `📍 Pesquisar Localização (${codDepos || 'Geral'})`;
-    document.getElementById('mpi-subtitle').textContent = codDepos ? `Localizações do depósito ${codDepos}:` : 'Localizações cadastradas:';
-    document.getElementById('mpi-input-busca').value = termo;
-    modal.style.display = 'flex';
+    const reqId = iniciarCarregamentoPesquisaInterna(
+      `📍 Pesquisar Localização (${codDepos || 'Geral'})`,
+      codDepos ? `Localizações do depósito ${codDepos}:` : 'Localizações cadastradas:',
+      termo,
+      `Carregando localizações${codDepos ? ` do depósito ${codDepos}` : ''}...`
+    );
+    if (!reqId) return;
 
-    let locs = await DB.buscarLocalizacoesLocal(codEmpresa, codEstabel, codDepos, termo);
+    let locs = [];
+    try {
+      locs = await DB.buscarLocalizacoesLocal(codEmpresa, codEstabel, codDepos, termo);
 
-    // Se estiver vazio localmente e conectado, tenta consultar fcGetLocalizacao e gravar no IndexedDB
-    if (locs.length === 0 && isOnline() && codDepos) {
-      try {
-        const payloadLoc = { codEstabel: codEstabel || '', codDepos: codDepos || '' };
-        const res = await pasoeFetch('/fcGetLocalizacao', {
-          method: 'PUT',
-          body: JSON.stringify({ ...payloadLoc, payload: [payloadLoc] })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const lista = extrairLista(data, 'localizacao');
-          if (lista && lista.length > 0) {
-            await DB.bulkPut('localizacao', lista, codEmpresa);
-            locs = await DB.buscarLocalizacoesLocal(codEmpresa, codEstabel, codDepos, termo);
+      // Se estiver vazio localmente e conectado, tenta consultar fcGetLocalizacao e gravar no IndexedDB
+      if (locs.length === 0 && isOnline() && codDepos) {
+        try {
+          const payloadLoc = { codEstabel: codEstabel || '', codDepos: codDepos || '' };
+          const res = await pasoeFetch('/fcGetLocalizacao', {
+            method: 'PUT',
+            body: JSON.stringify({ ...payloadLoc, payload: [payloadLoc] })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const lista = extrairLista(data, 'localizacao');
+            if (lista && lista.length > 0) {
+              await DB.bulkPut('localizacao', lista, codEmpresa);
+              locs = await DB.buscarLocalizacoesLocal(codEmpresa, codEstabel, codDepos, termo);
+            }
           }
+        } catch (e) {
+          console.warn('Fallback fcGetLocalizacao falhou:', e.message);
         }
-      } catch (e) {
-        console.warn('Fallback fcGetLocalizacao falhou:', e.message);
       }
+    } finally {
+      finalizarCarregamentoPesquisaInterna(reqId, 'LOCALIZ', origem, locs);
     }
-
-    state.pesquisaInterna = { tipo: 'LOCALIZ', origem, dados: locs, filtrados: locs };
-    renderListaPesquisaInterna();
-    setTimeout(() => document.getElementById('mpi-input-busca')?.focus(), 80);
   }
 
   async function abrirPesquisaLoteInterna(origem = 'avulsa', itCodigoParam = '', codDeposParam = '') {
-    const modal = document.getElementById('modal-pesquisa-interna');
-    if (!modal) return;
     const codEmpresa = state.session.codEmpresa || '001';
     const codEstabel = state.session.codEstabel || '';
     let itCodigo = itCodigoParam;
@@ -3601,42 +3696,44 @@ const App = (() => {
       termo = document.getElementById('avulsa-lote')?.value.trim() || '';
     }
 
-    document.getElementById('mpi-title').textContent = '🏷️ Pesquisar Lote / Validade';
-    document.getElementById('mpi-subtitle').textContent = itCodigo ? `Lotes do item ${itCodigo}:` : (codDepos ? `Lotes no depósito ${codDepos}:` : 'Lotes cadastrados:');
-    document.getElementById('mpi-input-busca').value = termo;
-    modal.style.display = 'flex';
+    const reqId = iniciarCarregamentoPesquisaInterna(
+      '🏷️ Pesquisar Lote / Validade',
+      itCodigo ? `Lotes do item ${itCodigo}:` : (codDepos ? `Lotes no depósito ${codDepos}:` : 'Lotes cadastrados:'),
+      termo,
+      `Carregando lotes${itCodigo ? ` do item ${itCodigo}` : ''}...`
+    );
+    if (!reqId) return;
 
-    let lotes = await DB.buscarLotesLocal(codEmpresa, codEstabel, itCodigo, codDepos, termo);
+    let lotes = [];
+    try {
+      lotes = await DB.buscarLotesLocal(codEmpresa, codEstabel, itCodigo, codDepos, termo);
 
-    // Se estiver vazio localmente e conectado com itCodigo, busca fcGetLote e grava no IndexedDB
-    if (lotes.length === 0 && isOnline() && itCodigo) {
-      try {
-        const payloadLote = { codEstabel: codEstabel || '', itCodigo };
-        const res = await pasoeFetch('/fcGetLote', {
-          method: 'PUT',
-          body: JSON.stringify({ ...payloadLote, payload: [payloadLote] })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const lista = extrairLista(data, 'lotes');
-          if (lista && lista.length > 0) {
-            await DB.bulkPut('lote', lista, codEmpresa);
-            lotes = await DB.buscarLotesLocal(codEmpresa, codEstabel, itCodigo, codDepos, termo);
+      // Se estiver vazio localmente e conectado com itCodigo, busca fcGetLote e grava no IndexedDB
+      if (lotes.length === 0 && isOnline() && itCodigo) {
+        try {
+          const payloadLote = { codEstabel: codEstabel || '', itCodigo };
+          const res = await pasoeFetch('/fcGetLote', {
+            method: 'PUT',
+            body: JSON.stringify({ ...payloadLote, payload: [payloadLote] })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const lista = extrairLista(data, 'lotes');
+            if (lista && lista.length > 0) {
+              await DB.bulkPut('lote', lista, codEmpresa);
+              lotes = await DB.buscarLotesLocal(codEmpresa, codEstabel, itCodigo, codDepos, termo);
+            }
           }
+        } catch (e) {
+          console.warn('Fallback fcGetLote falhou:', e.message);
         }
-      } catch (e) {
-        console.warn('Fallback fcGetLote falhou:', e.message);
       }
+    } finally {
+      finalizarCarregamentoPesquisaInterna(reqId, 'LOTE', origem, lotes);
     }
-
-    state.pesquisaInterna = { tipo: 'LOTE', origem, dados: lotes, filtrados: lotes };
-    renderListaPesquisaInterna();
-    setTimeout(() => document.getElementById('mpi-input-busca')?.focus(), 80);
   }
 
   async function abrirPesquisaReferenciaInterna(origem = 'avulsa') {
-    const modal = document.getElementById('modal-pesquisa-interna');
-    if (!modal) return;
     const codEmpresa = state.session.codEmpresa || '001';
     let termo = '';
     if (origem === 'transf_saida') {
@@ -3647,24 +3744,39 @@ const App = (() => {
       termo = document.getElementById('avulsa-refer')?.value.trim() || '';
     }
 
-    document.getElementById('mpi-title').textContent = `🔖 Pesquisar Referência (Emp ${codEmpresa})`;
-    document.getElementById('mpi-subtitle').textContent = 'Referências cadastradas no banco local:';
-    document.getElementById('mpi-input-busca').value = termo;
-    modal.style.display = 'flex';
+    const reqId = iniciarCarregamentoPesquisaInterna(
+      `🔖 Pesquisar Referência (Emp ${codEmpresa})`,
+      'Referências cadastradas no banco local:',
+      termo,
+      'Carregando referências...'
+    );
+    if (!reqId) return;
 
-    const refs = await DB.buscarReferenciasLocal(codEmpresa, termo);
-    state.pesquisaInterna = { tipo: 'REFER', origem, dados: refs, filtrados: refs };
-    renderListaPesquisaInterna();
-    setTimeout(() => document.getElementById('mpi-input-busca')?.focus(), 80);
+    let refs = [];
+    try {
+      refs = await DB.buscarReferenciasLocal(codEmpresa, termo);
+    } finally {
+      finalizarCarregamentoPesquisaInterna(reqId, 'REFER', origem, refs);
+    }
   }
 
   function fecharModalPesquisaInterna() {
+    pesquisaInternaReqId++;
+    state.pesquisaInterna.carregando = false;
+    const inpEl = document.getElementById('mpi-input-busca');
+    const listaEl = document.getElementById('mpi-lista-scroll');
+    if (inpEl) inpEl.disabled = false;
+    if (listaEl) {
+      listaEl.style.pointerEvents = '';
+      listaEl.style.opacity = '';
+    }
     const modal = document.getElementById('modal-pesquisa-interna');
     if (modal) modal.style.display = 'none';
   }
 
   let timerBuscaModal = null;
   function onFiltrarPesquisaInterna(termo) {
+    if (state.pesquisaInterna?.carregando) return;
     if (timerBuscaModal) clearTimeout(timerBuscaModal);
     timerBuscaModal = setTimeout(async () => {
       const codEmpresa = state.session.codEmpresa || '001';
@@ -3786,6 +3898,7 @@ const App = (() => {
   }
 
   function selecionarResultadoPesquisa(idx) {
+    if (state.pesquisaInterna?.carregando) return;
     const reg = state.pesquisaInterna.filtrados[idx];
     if (!reg) return;
     const tipo = state.pesquisaInterna.tipo;

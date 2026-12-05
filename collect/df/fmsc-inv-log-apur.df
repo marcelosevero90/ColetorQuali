@@ -1,0 +1,232 @@
+ADD SEQUENCE "seq-fmsc-inv-log"
+  INITIAL 0
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+  MIN-VAL 0
+  MAX-VAL 999999999
+
+ADD TABLE "fmsc-inv-log-apur"
+  AREA "Dados Area"
+  LABEL "Log Apuracao Inv App"
+  DESCRIPTION "Log bruto de apuracoes de fichas recebidas do App Coletor"
+  DUMP-NAME "fms003"
+
+ADD FIELD "num-seq" OF "fmsc-inv-log-apur" AS integer 
+  FORMAT ">>>>>>>>9"
+  INITIAL "0"
+  LABEL "Sequencia"
+  POSITION 2
+  MAX-WIDTH 4
+  COLUMN-LABEL "Seq"
+  ORDER 10
+  MANDATORY
+
+ADD FIELD "dt-hr-integr" OF "fmsc-inv-log-apur" AS datetime 
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  INITIAL ?
+  LABEL "Dt/Hr Integracao"
+  POSITION 3
+  MAX-WIDTH 8
+  COLUMN-LABEL "Dt/Hr Integr"
+  ORDER 20
+
+ADD FIELD "dt-integr" OF "fmsc-inv-log-apur" AS date 
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "Data Integracao"
+  POSITION 4
+  MAX-WIDTH 4
+  COLUMN-LABEL "Dt Integr"
+  ORDER 30
+
+ADD FIELD "hr-integr" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(8)"
+  INITIAL ""
+  LABEL "Hora Integracao"
+  POSITION 5
+  MAX-WIDTH 16
+  COLUMN-LABEL "Hr Integr"
+  ORDER 40
+
+ADD FIELD "ep-codigo" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(5)"
+  INITIAL ""
+  LABEL "Empresa"
+  POSITION 6
+  MAX-WIDTH 10
+  COLUMN-LABEL "Emp"
+  ORDER 50
+
+ADD FIELD "dt-saldo" OF "fmsc-inv-log-apur" AS date 
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "Data Saldo"
+  POSITION 7
+  MAX-WIDTH 4
+  COLUMN-LABEL "Dt Saldo"
+  ORDER 60
+
+ADD FIELD "c-dt-saldo-app" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(30)"
+  INITIAL ""
+  LABEL "Dt Saldo App"
+  POSITION 8
+  MAX-WIDTH 60
+  COLUMN-LABEL "Dt Saldo App"
+  ORDER 70
+
+ADD FIELD "cod-estabel" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(5)"
+  INITIAL ""
+  LABEL "Estabelecimento"
+  POSITION 9
+  MAX-WIDTH 10
+  COLUMN-LABEL "Estab"
+  ORDER 80
+
+ADD FIELD "cod-depos" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(5)"
+  INITIAL ""
+  LABEL "Deposito"
+  POSITION 10
+  MAX-WIDTH 10
+  COLUMN-LABEL "Depos"
+  ORDER 90
+
+ADD FIELD "cod-localiz" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(20)"
+  INITIAL ""
+  LABEL "Localizacao"
+  POSITION 11
+  MAX-WIDTH 40
+  COLUMN-LABEL "Localiz"
+  ORDER 100
+
+ADD FIELD "lote" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(40)"
+  INITIAL ""
+  LABEL "Lote"
+  POSITION 12
+  MAX-WIDTH 80
+  COLUMN-LABEL "Lote"
+  ORDER 110
+
+ADD FIELD "cod-refer" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(10)"
+  INITIAL ""
+  LABEL "Referencia"
+  POSITION 13
+  MAX-WIDTH 20
+  COLUMN-LABEL "Refer"
+  ORDER 120
+
+ADD FIELD "it-codigo" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(20)"
+  INITIAL ""
+  LABEL "Item"
+  POSITION 14
+  MAX-WIDTH 40
+  COLUMN-LABEL "Item"
+  ORDER 130
+
+ADD FIELD "nr-ficha" OF "fmsc-inv-log-apur" AS integer 
+  FORMAT ">>>>>>>>9"
+  INITIAL "0"
+  LABEL "Nr Ficha"
+  POSITION 15
+  MAX-WIDTH 4
+  COLUMN-LABEL "Ficha"
+  ORDER 140
+
+ADD FIELD "nr-contagem" OF "fmsc-inv-log-apur" AS integer 
+  FORMAT ">>9"
+  INITIAL "0"
+  LABEL "Contagem"
+  POSITION 16
+  MAX-WIDTH 4
+  COLUMN-LABEL "Cont"
+  ORDER 150
+
+ADD FIELD "qt-apurada" OF "fmsc-inv-log-apur" AS decimal 
+  FORMAT "->>,>>>,>>9.9999"
+  INITIAL "0"
+  LABEL "Qtd Apurada"
+  POSITION 17
+  MAX-WIDTH 17
+  COLUMN-LABEL "Qtd Apurada"
+  DECIMALS 4
+  ORDER 160
+
+ADD FIELD "cod-usuario" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(20)"
+  INITIAL ""
+  LABEL "Usuario"
+  POSITION 18
+  MAX-WIDTH 40
+  COLUMN-LABEL "Usuario"
+  ORDER 170
+
+ADD FIELD "cod-mobile" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(30)"
+  INITIAL ""
+  LABEL "Coletor Mobile"
+  POSITION 19
+  MAX-WIDTH 60
+  COLUMN-LABEL "Coletor"
+  ORDER 180
+
+ADD FIELD "ind-status" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(12)"
+  INITIAL "RECEBIDO"
+  LABEL "Status"
+  POSITION 20
+  MAX-WIDTH 24
+  COLUMN-LABEL "Status"
+  ORDER 190
+
+ADD FIELD "des-mensagem" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(200)"
+  INITIAL ""
+  LABEL "Mensagem Retorno"
+  POSITION 21
+  MAX-WIDTH 400
+  COLUMN-LABEL "Mensagem"
+  ORDER 200
+
+ADD FIELD "json-payload" OF "fmsc-inv-log-apur" AS character 
+  FORMAT "x(4000)"
+  INITIAL ""
+  LABEL "Payload JSON App"
+  POSITION 22
+  MAX-WIDTH 8000
+  COLUMN-LABEL "JSON App"
+  ORDER 210
+
+ADD INDEX "ch-pk" ON "fmsc-inv-log-apur" 
+  AREA "Indice Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "num-seq" ASCENDING 
+
+ADD INDEX "ch-inv-ficha" ON "fmsc-inv-log-apur" 
+  AREA "Indice Area"
+  INDEX-FIELD "ep-codigo" ASCENDING 
+  INDEX-FIELD "dt-saldo" ASCENDING 
+  INDEX-FIELD "nr-ficha" ASCENDING 
+  INDEX-FIELD "nr-contagem" ASCENDING 
+
+ADD INDEX "ch-dt-integr" ON "fmsc-inv-log-apur" 
+  AREA "Indice Area"
+  INDEX-FIELD "dt-integr" ASCENDING 
+  INDEX-FIELD "hr-integr" ASCENDING 
+
+ADD INDEX "ch-item" ON "fmsc-inv-log-apur" 
+  AREA "Indice Area"
+  INDEX-FIELD "ep-codigo" ASCENDING 
+  INDEX-FIELD "dt-saldo" ASCENDING 
+  INDEX-FIELD "it-codigo" ASCENDING 
+
+.
+PSC
+cpstream=ibm850
+.

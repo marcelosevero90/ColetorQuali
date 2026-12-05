@@ -1,0 +1,8 @@
+DROP TABLE "fmsc-inv-log-apur"
+
+DROP SEQUENCE "seq-fmsc-inv-log"
+
+.
+PSC
+cpstream=ibm850
+.

@@ -40,6 +40,11 @@ PROCEDURE pi-find:
     DEFINE VAR d-qtApurada          AS DEC          NO-UNDO.
     DEFINE VAR i-nrContagem         AS INT          NO-UNDO.
     DEFINE VAR i-nrFicha            AS INT          NO-UNDO.
+    DEFINE VAR c-codMobile          AS CHAR         NO-UNDO.
+    DEFINE VAR c-dtSaldoRaw         AS CHAR         NO-UNDO.
+    DEFINE VAR lc-json-raw          AS LONGCHAR     NO-UNDO.
+    DEFINE VAR c-json-raw           AS CHAR         NO-UNDO.
+    DEFINE VAR r-log-rowid          AS ROWID        NO-UNDO.
     
     DEFINE VAR h-boin157q01         AS HANDLE       NO-UNDO.
     
@@ -68,7 +73,8 @@ PROCEDURE pi-find:
     DO iContPayload = 1 TO aJsonPayloadArray:LENGTH ON ERROR UNDO, LEAVE:
         oJsonPayloadObject = aJsonPayloadArray:GetJsonObject(iContPayload).
                    
-        ASSIGN cDtSaldo = oJsonPayloadObject:GetCharacter("dtSaldo") NO-ERROR.
+        ASSIGN cDtSaldo     = oJsonPayloadObject:GetCharacter("dtSaldo") NO-ERROR
+               c-dtSaldoRaw = (IF cDtSaldo = ? THEN "" ELSE cDtSaldo).
         IF cDtSaldo <> "" AND cDtSaldo <> ? THEN DO:
             ASSIGN cDtSaldo = SUBSTRING(TRIM(cDtSaldo), 1, 10).
             IF INDEX(cDtSaldo, "-") > 0 THEN
@@ -108,6 +114,28 @@ PROCEDURE pi-find:
             ASSIGN c-ep-codigo = oJsonPayloadObject:GetCharacter("codEmpresa") NO-ERROR.
         IF c-ep-codigo = "" OR c-ep-codigo = ? THEN
             ASSIGN c-ep-codigo = oJsonPayloadObject:GetCharacter("epCodigo") NO-ERROR.
+
+        ASSIGN c-codMobile = (IF oJsonPayloadObject:Has("codMobile") THEN oJsonPayloadObject:GetCharacter("codMobile") ELSE "") NO-ERROR.
+        ASSIGN lc-json-raw = "".
+        oJsonPayloadObject:Write(lc-json-raw, FALSE) NO-ERROR.
+        ASSIGN c-json-raw = STRING(SUBSTRING(lc-json-raw, 1, 3900)) NO-ERROR.
+
+        RUN pi-grava-log-apur (INPUT (IF c-ep-codigo = ? THEN "" ELSE c-ep-codigo),
+                               INPUT dtSaldo,
+                               INPUT c-dtSaldoRaw,
+                               INPUT (IF c-codEstabel = ? THEN "" ELSE c-codEstabel),
+                               INPUT (IF c-codDepos = ? THEN "" ELSE c-codDepos),
+                               INPUT (IF c-codLocaliz = ? THEN "" ELSE c-codLocaliz),
+                               INPUT (IF c-lote = ? THEN "" ELSE c-lote),
+                               INPUT (IF c-codRefer = ? THEN "" ELSE c-codRefer),
+                               INPUT (IF c-itCodigo = ? THEN "" ELSE c-itCodigo),
+                               INPUT (IF i-nrFicha = ? THEN 0 ELSE i-nrFicha),
+                               INPUT (IF i-nrContagem = ? THEN 0 ELSE i-nrContagem),
+                               INPUT (IF d-qtApurada = ? THEN 0 ELSE d-qtApurada),
+                               INPUT (IF c-CodUsuario = ? THEN "" ELSE c-CodUsuario),
+                               INPUT (IF c-codMobile = ? THEN "" ELSE c-codMobile),
+                               INPUT (IF c-json-raw = ? THEN "" ELSE c-json-raw),
+                               OUTPUT r-log-rowid).
     END.                                            
     
     /* Valida situacao e contagem ativa em fmsc-inventario */
@@ -116,12 +144,14 @@ PROCEDURE pi-find:
            AND fmsc-inventario.dt-saldo  = dtSaldo NO-ERROR.
     IF AVAIL fmsc-inventario THEN DO:
         IF fmsc-inventario.nr-contag-ativa = 4 THEN DO:
+            RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "ERRO", INPUT "Inventario Concluido (Contagem 4). Nao e permitido apurar fichas.").
             RUN setErrorResponse('Inventario Concluido (Contagem 4). Nao e permitido apurar fichas.', OUTPUT jsonOutput).
             RETURN 'NOK'.
         END.
         IF i-nrContagem = 0 OR i-nrContagem = ? THEN
             ASSIGN i-nrContagem = (IF fmsc-inventario.nr-contag-ativa > 0 THEN fmsc-inventario.nr-contag-ativa ELSE 1).
         ELSE IF fmsc-inventario.nr-contag-ativa > 0 AND i-nrContagem <> fmsc-inventario.nr-contag-ativa THEN DO:
+            RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "ERRO", INPUT SUBSTITUTE('Contagem bloqueada. A contagem ativa e a &1a contagem.', fmsc-inventario.nr-contag-ativa)).
             RUN setErrorResponse(SUBSTITUTE('Contagem bloqueada. A contagem ativa e a &1a contagem.', fmsc-inventario.nr-contag-ativa), OUTPUT jsonOutput).
             RETURN 'NOK'.
         END.
@@ -163,6 +193,7 @@ PROCEDURE pi-find:
                RowErrors.ErrorHelp        = RowErrors.ErrorDescription
                RowErrors.ErrorSubType     = "ERROR".
                
+        RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "ERRO", INPUT RowErrors.ErrorDescription).
         jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   RowErrors.ErrorDescription).
         jsonOutput:ADD('code',              STRING(RowErrors.ErrorNumber)).
@@ -180,6 +211,7 @@ PROCEDURE pi-find:
                RowErrors.ErrorHelp        = RowErrors.ErrorDescription
                RowErrors.ErrorSubType     = "ERROR".
                
+        RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "ERRO", INPUT RowErrors.ErrorDescription).
         jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   RowErrors.ErrorDescription).
         jsonOutput:ADD('code',              STRING(RowErrors.ErrorNumber)).
@@ -202,6 +234,7 @@ PROCEDURE pi-find:
         END.
         ASSIGN c-erros-lista = SUBSTRING(c-erros-lista,1,LENGTH(c-erros-lista) - 1).
 
+        RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "ERRO", INPUT c-erros-lista).
         jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   c-erros-lista).
         jsonOutput:ADD('code',              '17006').
@@ -276,6 +309,7 @@ PROCEDURE pi-find:
         END.
         ASSIGN c-erros-lista = SUBSTRING(c-erros-lista,1,LENGTH(c-erros-lista) - 1).
 
+        RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "ERRO", INPUT c-erros-lista).
         jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   c-erros-lista).
         jsonOutput:ADD('code',              '17006').
@@ -284,6 +318,8 @@ PROCEDURE pi-find:
         RETURN "OK".                 
     END.
     
+    RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "OK", INPUT "Ficha apurada com sucesso!").
+
     jsonOutput = NEW JsonObject().
     jsonOutput:ADD('detailedMessage',   'Ficha apurada com sucesso!').
     jsonOutput:ADD('code',              '0').
@@ -294,6 +330,7 @@ PROCEDURE pi-find:
     RETURN "OK".
 
     CATCH erro AS Progress.Lang.Error:
+        RUN pi-atualiza-log-apur (INPUT r-log-rowid, INPUT "ERRO", INPUT erro:GetMessage(1)).
         jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   erro:GetMessage(1)).
         jsonOutput:ADD('code',              '17006').
@@ -301,4 +338,70 @@ PROCEDURE pi-find:
         jsonOutput:ADD('type',              'ERROR').        
     END.    
 
+END PROCEDURE.
+
+PROCEDURE pi-grava-log-apur:
+    DEFINE INPUT  PARAM p-ep-codigo    AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-dt-saldo     AS DATE  NO-UNDO.
+    DEFINE INPUT  PARAM p-dt-saldo-raw AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-cod-estabel  AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-cod-depos    AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-cod-localiz  AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-lote         AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-cod-refer    AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-it-codigo    AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-nr-ficha     AS INT   NO-UNDO.
+    DEFINE INPUT  PARAM p-nr-contagem  AS INT   NO-UNDO.
+    DEFINE INPUT  PARAM p-qt-apurada   AS DEC   NO-UNDO.
+    DEFINE INPUT  PARAM p-cod-usuario  AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-cod-mobile   AS CHAR  NO-UNDO.
+    DEFINE INPUT  PARAM p-json-raw     AS CHAR  NO-UNDO.
+    DEFINE OUTPUT PARAM p-rowid        AS ROWID NO-UNDO.
+
+    ASSIGN p-rowid = ?.
+
+    DO TRANSACTION ON ERROR UNDO, LEAVE:
+        CREATE fmsc-inv-log-apur.
+        ASSIGN fmsc-inv-log-apur.num-seq        = NEXT-VALUE(seq-fmsc-inv-log)
+               fmsc-inv-log-apur.dt-hr-integr   = NOW
+               fmsc-inv-log-apur.dt-integr      = TODAY
+               fmsc-inv-log-apur.hr-integr      = STRING(TIME, "HH:MM:SS")
+               fmsc-inv-log-apur.ep-codigo      = p-ep-codigo
+               fmsc-inv-log-apur.dt-saldo       = p-dt-saldo
+               fmsc-inv-log-apur.c-dt-saldo-app = SUBSTRING(p-dt-saldo-raw, 1, 30)
+               fmsc-inv-log-apur.cod-estabel    = p-cod-estabel
+               fmsc-inv-log-apur.cod-depos      = p-cod-depos
+               fmsc-inv-log-apur.cod-localiz    = p-cod-localiz
+               fmsc-inv-log-apur.lote           = p-lote
+               fmsc-inv-log-apur.cod-refer      = p-cod-refer
+               fmsc-inv-log-apur.it-codigo      = p-it-codigo
+               fmsc-inv-log-apur.nr-ficha       = p-nr-ficha
+               fmsc-inv-log-apur.nr-contagem    = p-nr-contagem
+               fmsc-inv-log-apur.qt-apurada     = p-qt-apurada
+               fmsc-inv-log-apur.cod-usuario    = p-cod-usuario
+               fmsc-inv-log-apur.cod-mobile     = SUBSTRING(p-cod-mobile, 1, 30)
+               fmsc-inv-log-apur.ind-status     = "RECEBIDO"
+               fmsc-inv-log-apur.des-mensagem   = ""
+               fmsc-inv-log-apur.json-payload   = p-json-raw
+               p-rowid                          = ROWID(fmsc-inv-log-apur).
+        RELEASE fmsc-inv-log-apur.
+    END.
+END PROCEDURE.
+
+PROCEDURE pi-atualiza-log-apur:
+    DEFINE INPUT PARAM p-rowid  AS ROWID NO-UNDO.
+    DEFINE INPUT PARAM p-status AS CHAR  NO-UNDO.
+    DEFINE INPUT PARAM p-msg    AS CHAR  NO-UNDO.
+
+    IF p-rowid = ? THEN RETURN.
+
+    DO TRANSACTION ON ERROR UNDO, LEAVE:
+        FIND FIRST fmsc-inv-log-apur EXCLUSIVE-LOCK
+             WHERE ROWID(fmsc-inv-log-apur) = p-rowid NO-ERROR.
+        IF AVAIL fmsc-inv-log-apur THEN DO:
+            ASSIGN fmsc-inv-log-apur.ind-status   = (IF p-status = ? THEN "" ELSE SUBSTRING(p-status, 1, 12))
+                   fmsc-inv-log-apur.des-mensagem = (IF p-msg = ? THEN "" ELSE SUBSTRING(p-msg, 1, 195)).
+            RELEASE fmsc-inv-log-apur.
+        END.
+    END.
 END PROCEDURE.
