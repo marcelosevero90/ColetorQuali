@@ -25,3 +25,7 @@ android/.gradle/
 android/build/
 *.apk
 *.aab
+
+# Firebase / Push secrets e tokens locais
+data/firebase-service-account.json
+data/push_tokens.json

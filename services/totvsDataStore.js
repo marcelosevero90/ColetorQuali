@@ -31,6 +31,472 @@ class TotvsDataStore {
     this.storageFile = path.join(__dirname, '..', 'data', 'totvs_db.json');
     this.initDefaultData();
     this.loadFromDisk();
+    this.ensureExtraCollections();
+  }
+
+  ensureExtraCollections() {
+    if (!this.data) this.data = {};
+    // Garante permissões completas para usuários demo principais
+    (this.data.fmsc_usuar_mestre || []).forEach(u => {
+      const usr = String(u.codUsuario || '').toLowerCase();
+      if (['msevero', 'matheus.st', 'admin'].includes(usr)) {
+        u.permEstOrdProd = true;
+        u.permEstoqReqRec = true;
+        u.permCompras = true;
+        u.permComprMLA = true;
+        u.permCredito = true;
+        u.permCredAvCli = true;
+      }
+    });
+
+    if (!Array.isArray(this.data.doc_fisico) || this.data.doc_fisico.length === 0) {
+      this.data.doc_fisico = [
+        {
+          codEmpresa: '001',
+          nroDocto: '001245',
+          serieDocto: '1',
+          codEmitente: 1001,
+          codEstabel: '101',
+          nomeEmit: 'FORNECEDOR ALPHA MATERIAIS LTDA',
+          dtEmissao: '2026-12-09',
+          dtTrans: '2026-12-10',
+          tipoNota: 1,
+          dscTipoNota: 'Compra',
+          valorMercad: 14580.50,
+          cgc: '12345678000190',
+          situacao: 1
+        },
+        {
+          codEmpresa: '001',
+          nroDocto: '001246',
+          serieDocto: '1',
+          codEmitente: 1002,
+          codEstabel: '101',
+          nomeEmit: 'INDUSTRIA BETA QUIMICA SA',
+          dtEmissao: '2026-12-10',
+          dtTrans: '2026-12-11',
+          tipoNota: 1,
+          dscTipoNota: 'Compra',
+          valorMercad: 6200.00,
+          cgc: '98765432000110',
+          situacao: 1
+        }
+      ];
+    }
+
+    if (!Array.isArray(this.data.it_doc_fisico) || this.data.it_doc_fisico.length === 0) {
+      this.data.it_doc_fisico = [
+        {
+          codEmpresa: '001',
+          nroDocto: '001245',
+          serieDocto: '1',
+          codEmitente: 1001,
+          codEstabel: '101',
+          tipoNota: 1,
+          sequencia: 10,
+          itCodigo: '11000015',
+          descItem: 'CARBONATO DE CALCIO (PA)',
+          unItem: 'KG',
+          unDoc: 'KG',
+          quantidade: 100,
+          qtDoForn: 100,
+          quantConf: 0,
+          precoTotal: 4580.50,
+          precoUnit: 45.805,
+          itemDoForn: 'CARB-CAL-PA',
+          codRefer: '',
+          baixaCe: true
+        },
+        {
+          codEmpresa: '001',
+          nroDocto: '001245',
+          serieDocto: '1',
+          codEmitente: 1001,
+          codEstabel: '101',
+          tipoNota: 1,
+          sequencia: 20,
+          itCodigo: 'PI0020',
+          descItem: 'VALVULA ESFERA TRIPARTIDA INOX 1/2 BSP',
+          unItem: 'PC',
+          unDoc: 'PC',
+          quantidade: 40,
+          qtDoForn: 40,
+          quantConf: 40,
+          precoTotal: 10000.00,
+          precoUnit: 250.00,
+          itemDoForn: 'VAL-3P-050',
+          codRefer: '',
+          baixaCe: true
+        },
+        {
+          codEmpresa: '001',
+          nroDocto: '001246',
+          serieDocto: '1',
+          codEmitente: 1002,
+          codEstabel: '101',
+          tipoNota: 1,
+          sequencia: 10,
+          itCodigo: '11500028',
+          descItem: 'ACETATO DE ISOPROPILA GRAU FARMA',
+          unItem: 'KG',
+          unDoc: 'KG',
+          quantidade: 200,
+          qtDoForn: 200,
+          quantConf: 0,
+          precoTotal: 6200.00,
+          precoUnit: 31.00,
+          itemDoForn: 'ACET-ISO-99',
+          codRefer: '',
+          baixaCe: true
+        }
+      ];
+    }
+
+    if (!Array.isArray(this.data.rat_lote) || this.data.rat_lote.length === 0) {
+      this.data.rat_lote = [
+        {
+          codEmpresa: '001',
+          nroDocto: '001245',
+          serieDocto: '1',
+          codEmitente: 1001,
+          tipoNota: 1,
+          sequencia: 10,
+          itCodigo: '11000015',
+          descItem: 'CARBONATO DE CALCIO (PA)',
+          unItem: 'KG',
+          codDepos: 'ALM',
+          nomeDepos: 'ALMOXARIFADO CENTRAL',
+          codLocaliz: 'A-01-01',
+          lote: 'LT-2026-REC1',
+          dtValiLote: '2028-12-31',
+          datFabriccLote: '2026-12-01',
+          quantidade: 100,
+          codRefer: ''
+        },
+        {
+          codEmpresa: '001',
+          nroDocto: '001245',
+          serieDocto: '1',
+          codEmitente: 1001,
+          tipoNota: 1,
+          sequencia: 20,
+          itCodigo: 'PI0020',
+          descItem: 'VALVULA ESFERA TRIPARTIDA INOX 1/2 BSP',
+          unItem: 'PC',
+          codDepos: 'ALM',
+          nomeDepos: 'ALMOXARIFADO CENTRAL',
+          codLocaliz: 'A-01-01',
+          lote: '',
+          dtValiLote: '',
+          datFabriccLote: '',
+          quantidade: 40,
+          codRefer: ''
+        },
+        {
+          codEmpresa: '001',
+          nroDocto: '001246',
+          serieDocto: '1',
+          codEmitente: 1002,
+          tipoNota: 1,
+          sequencia: 10,
+          itCodigo: '11500028',
+          descItem: 'ACETATO DE ISOPROPILA GRAU FARMA',
+          unItem: 'KG',
+          codDepos: 'ALM',
+          nomeDepos: 'ALMOXARIFADO CENTRAL',
+          codLocaliz: 'B-02-01',
+          lote: 'LT-ACET-10',
+          dtValiLote: '2027-12-31',
+          datFabriccLote: '2026-11-20',
+          quantidade: 200,
+          codRefer: ''
+        }
+      ];
+    }
+
+    if (!Array.isArray(this.data.ord_prod) || this.data.ord_prod.length === 0) {
+      this.data.ord_prod = [
+        {
+          nrOrdProdu: '279059',
+          itCodigo: 'PI0010',
+          descItem: 'TUBO ACO CARBONO SCH 40 1/2 6000MM',
+          qtOrdem: 100,
+          qtProduzida: 40,
+          qtRefugada: 0,
+          qtSaldo: 60,
+          estado: 6,
+          dscSituacao: 'Iniciada',
+          codUnidNegoc: 'MOV',
+          un: 'PC',
+          codEstabel: '101',
+          codDepos: 'ACA',
+          nrLinha: 1,
+          loteSerie: '',
+          dtEmissao: '2026-12-01',
+          dtInicio: '2026-12-01',
+          dtTermino: '2026-12-15',
+          cdPlanejado: 'PLAN1',
+          codRefer: '',
+          tipoConEst: 1,
+          locUnica: false,
+          ctRefugo: '9.1.1.01.008',
+          scRefugo: '101'
+        },
+        {
+          nrOrdProdu: '279060',
+          itCodigo: 'D352-221/3',
+          descItem: 'Roupeiro Lumiere 6Pts 6Gav Cinamomo/Off White Vol 3/5',
+          qtOrdem: 50,
+          qtProduzida: 50,
+          qtRefugada: 0,
+          qtSaldo: 0,
+          estado: 7,
+          dscSituacao: 'Finalizada',
+          codUnidNegoc: 'MOV',
+          un: 'UN',
+          codEstabel: '101',
+          codDepos: 'ACA',
+          nrLinha: 2,
+          loteSerie: 'LT-OP-279060',
+          dtEmissao: '2026-12-02',
+          dtInicio: '2026-12-02',
+          dtTermino: '2026-12-10',
+          cdPlanejado: 'PLAN1',
+          codRefer: '',
+          tipoConEst: 3,
+          locUnica: false,
+          ctRefugo: '9.1.1.01.008',
+          scRefugo: '101'
+        }
+      ];
+    }
+
+    if (!Array.isArray(this.data.rep_prod) || this.data.rep_prod.length === 0) {
+      this.data.rep_prod = [
+        {
+          codEmpresa: '001',
+          nrOrdProdu: '279059',
+          itCodigo: 'PI0010',
+          descItem: 'TUBO ACO CARBONO SCH 40 1/2 6000MM',
+          qtOrdem: 100,
+          qtProduzida: 40,
+          qtRefugada: 0,
+          codEstabel: '101',
+          codDepos: 'ACA',
+          loteSerie: '',
+          codRefer: '',
+          tipoConEst: 1,
+          locUnica: false,
+          qtReporte: 25,
+          nrReporte: 90101,
+          nroDocto: 'REP-90101',
+          serie: '1',
+          codLocaliz: '',
+          nrTrans: 500101,
+          dtReporte: '2026-12-09',
+          qtEstorno: 0
+        },
+        {
+          codEmpresa: '001',
+          nrOrdProdu: '279059',
+          itCodigo: 'PI0010',
+          descItem: 'TUBO ACO CARBONO SCH 40 1/2 6000MM',
+          qtOrdem: 100,
+          qtProduzida: 40,
+          qtRefugada: 0,
+          codEstabel: '101',
+          codDepos: 'ACA',
+          loteSerie: '',
+          codRefer: '',
+          tipoConEst: 1,
+          locUnica: false,
+          qtReporte: 15,
+          nrReporte: 90102,
+          nroDocto: 'REP-90102',
+          serie: '1',
+          codLocaliz: '',
+          nrTrans: 500102,
+          dtReporte: '2026-12-10',
+          qtEstorno: 0
+        },
+        {
+          codEmpresa: '001',
+          nrOrdProdu: '279060',
+          itCodigo: 'D352-221/3',
+          descItem: 'Roupeiro Lumiere 6Pts 6Gav Cinamomo/Off White Vol 3/5',
+          qtOrdem: 50,
+          qtProduzida: 50,
+          qtRefugada: 0,
+          codEstabel: '101',
+          codDepos: 'ACA',
+          loteSerie: 'LT-OP-279060',
+          codRefer: '',
+          tipoConEst: 3,
+          locUnica: false,
+          qtReporte: 50,
+          nrReporte: 90201,
+          nroDocto: 'REP-90201',
+          serie: '1',
+          codLocaliz: '',
+          nrTrans: 500201,
+          dtReporte: '2026-12-10',
+          qtEstorno: 0
+        }
+      ];
+    }
+
+    if (!Array.isArray(this.data.mla_tipo_doc) || this.data.mla_tipo_doc.length === 0) {
+      this.data.mla_tipo_doc = [
+        { codEmpresa: '001', codEstabel: '101', codTipDoc: 19, desTipDoc: '19-Pedido de Compra' },
+        { codEmpresa: '001', codEstabel: '101', codTipDoc: 1, desTipDoc: '1-Requisicao de Compra' },
+        { codEmpresa: '001', codEstabel: '101', codTipDoc: 4, desTipDoc: '4-Ordem de Compra' }
+      ];
+    }
+
+    if (!Array.isArray(this.data.mla_motivos_rej) || this.data.mla_motivos_rej.length === 0) {
+      this.data.mla_motivos_rej = [
+        { codRejeicao: 1, desRejeicao: 'Valor acima do orcamento aprovado', obrigaNarrativa: true },
+        { codRejeicao: 2, desRejeicao: 'Fornecedor nao homologado', obrigaNarrativa: false },
+        { codRejeicao: 3, desRejeicao: 'Dados ou condicao comercial divergente', obrigaNarrativa: true }
+      ];
+    }
+
+    if (!Array.isArray(this.data.mla_doc_pend) || this.data.mla_doc_pend.length === 0) {
+      this.data.mla_doc_pend = [
+        {
+          codEmpresa: '001',
+          codEstabel: '101',
+          chaveDoc: '045120|0010',
+          descTitCampo: 'Pedido Compra | Ordem',
+          nrTrans: 880101,
+          alternativo: false,
+          dscAlternativo: 'Nao',
+          codUsuar: 'msevero',
+          codUsuarDoc: 'comprador1',
+          codUsuarTrans: 'comprador1',
+          codTipDoc: 19,
+          desTipDoc: 'Pedido de Compra',
+          nomeUsuario: 'Marcelo Severo',
+          nomeUsuarioDoc: 'Joao Comprador',
+          nomeUsuarTrans: 'Joao Comprador',
+          codLotacaoTrans: 'COMP-01',
+          nomeLotacaoTrans: 'SUPRIMENTOS',
+          codLotacaoDoc: 'MAN-01',
+          nomeLotacaoDoc: 'MANUTENCAO INDUSTRIAL',
+          valorDoc: 18450.75,
+          moCodigo: 0,
+          nomeMoeda: 'Real',
+          motivoDoc: 'Aprovacao por alcada superior a R$ 10.000',
+          historico: '',
+          motivoHist: '',
+          dtDeracao: '2026-12-10',
+          horaGeracao: '14:32:10',
+          detalhechaveDoc: 'Fornecedor: FORNECEDOR ALPHA MATERIAIS LTDA | Data Pedido: 10/12/2026!!||!! | Item: VALVULA ESFERA TRIPARTIDA INOX (PC) | Quantidade: 50 | Preco Unit: 369,015 | Data Emissao: 10/12/2026 | Narrativa: Compra programada linha 2',
+          indSituacao: 1
+        },
+        {
+          codEmpresa: '001',
+          codEstabel: '101',
+          chaveDoc: '045125|0020',
+          descTitCampo: 'Pedido Compra | Ordem',
+          nrTrans: 880102,
+          alternativo: true,
+          dscAlternativo: 'Sim',
+          codUsuar: 'diretor1',
+          codUsuarDoc: 'comprador2',
+          codUsuarTrans: 'comprador2',
+          codTipDoc: 19,
+          desTipDoc: 'Pedido de Compra',
+          nomeUsuario: 'Diretor Operacoes',
+          nomeUsuarioDoc: 'Ana Suprimentos',
+          nomeUsuarTrans: 'Ana Suprimentos',
+          codLotacaoTrans: 'COMP-02',
+          nomeLotacaoTrans: 'COMPRAS PRODUTO',
+          codLotacaoDoc: 'FAB-01',
+          nomeLotacaoDoc: 'FABRICA MOVEIS',
+          valorDoc: 42900.00,
+          moCodigo: 0,
+          nomeMoeda: 'Real',
+          motivoDoc: 'Aprovador alternativo ativo',
+          historico: '',
+          motivoHist: '',
+          dtDeracao: '2026-12-11',
+          horaGeracao: '09:15:00',
+          detalhechaveDoc: 'Fornecedor: INDUSTRIA BETA QUIMICA SA | Data Pedido: 11/12/2026!!||!! | Item: ACETATO DE ISOPROPILA GRAU FARMA (KG) | Quantidade: 1200 | Preco Unit: 35,75 | Data Emissao: 11/12/2026 | Narrativa: Reposicao estoque dezembro',
+          indSituacao: 1
+        },
+        {
+          codEmpresa: '001',
+          codEstabel: '101',
+          chaveDoc: 'REQ-99412',
+          descTitCampo: 'Requisicao',
+          nrTrans: 880103,
+          alternativo: false,
+          dscAlternativo: 'Nao',
+          codUsuar: 'msevero',
+          codUsuarDoc: 'aamaral',
+          codUsuarTrans: 'aamaral',
+          codTipDoc: 1,
+          desTipDoc: 'Requisicao de Compra',
+          nomeUsuario: 'Marcelo Severo',
+          nomeUsuarioDoc: 'Alexandre Amaral',
+          nomeUsuarTrans: 'Alexandre Amaral',
+          codLotacaoTrans: 'ALM-01',
+          nomeLotacaoTrans: 'ALMOXARIFADO',
+          codLotacaoDoc: 'ALM-01',
+          nomeLotacaoDoc: 'ALMOXARIFADO',
+          valorDoc: 3280.00,
+          moCodigo: 0,
+          nomeMoeda: 'Real',
+          motivoDoc: 'Solicitacao emergencial de material',
+          historico: '',
+          motivoHist: '',
+          dtDeracao: '2026-12-11',
+          horaGeracao: '11:05:22',
+          detalhechaveDoc: 'Item: CARBONATO DE CALCIO (PA) | Quantidade: 80 KG | Centro Custo: 10101',
+          indSituacao: 1
+        }
+      ];
+    }
+
+    if (!Array.isArray(this.data.ped_venda_aval_cred) || this.data.ped_venda_aval_cred.length === 0) {
+      this.data.ped_venda_aval_cred = [
+        {
+          codEmpresa: '001',
+          nomeAbrev: 'LOJAS_SUL',
+          nomeEmit: 'LOJAS MOVEIS DO SUL LTDA',
+          nrPedCli: 'PED-78412',
+          nrPedido: 78412,
+          codSitPed: 1,
+          dscSitPed: 'Aberto',
+          codEstabel: '101',
+          codSitAval: 1,
+          dscSitAval: 'Nao Avaliado',
+          dtEntrega: '2026-12-20',
+          dtImplant: '2026-12-08',
+          noAbRepPri: 'REP_CARLOS',
+          vlLiqAbe: 32450.90,
+          codEmitente: 5001
+        },
+        {
+          codEmpresa: '001',
+          nomeAbrev: 'MAG_CENTRAL',
+          nomeEmit: 'MAGAZINE CENTRAL COMERCIO SA',
+          nrPedCli: 'PED-78429',
+          nrPedido: 78429,
+          codSitPed: 2,
+          dscSitPed: 'At Parcial',
+          codEstabel: '101',
+          codSitAval: 6,
+          dscSitAval: 'Em Analise',
+          dtEntrega: '2026-12-22',
+          dtImplant: '2026-12-10',
+          noAbRepPri: 'REP_FERNANDA',
+          vlLiqAbe: 19800.00,
+          codEmitente: 5002
+        }
+      ];
+    }
   }
 
   initDefaultData() {
@@ -755,6 +1221,7 @@ class TotvsDataStore {
 
   resetDefault() {
     this.initDefaultData();
+    this.ensureExtraCollections();
     this.saveToDisk();
   }
 

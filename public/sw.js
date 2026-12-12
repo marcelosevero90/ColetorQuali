@@ -1,5 +1,5 @@
 // public/sw.js - Service Worker para Operação PWA 100% Offline
-const CACHE_NAME = 'coletor-datasul-v4';
+const CACHE_NAME = 'coletor-datasul-v11';
 const ASSETS = [
   '/',
   '/index.html',
@@ -10,6 +10,8 @@ const ASSETS = [
   '/deviceControls.js',
   '/fastLoader.js',
   '/scanner.js',
+  '/pushManager.js',
+  '/novosModulos.js',
   '/datasul.js',
   '/app.js',
   '/logo-quali.png',

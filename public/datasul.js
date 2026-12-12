@@ -551,7 +551,71 @@ const Datasul = (() => {
         `;
         tbody.appendChild(tr);
       });
+      const pushSec = document.getElementById('push-admin-section');
+      if (pushSec && pushSec.style.display !== 'none') {
+        await carregarStatusPush();
+      }
     } catch (e) {}
+  }
+
+  async function carregarStatusPush() {
+    const resumoEl = document.getElementById('push-status-resumo');
+    const tbody = document.getElementById('push-devices-body');
+    if (!resumoEl || !tbody) return;
+    try {
+      const res = await fetch('/api/push/status');
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.mensagem || `HTTP ${res.status}`);
+
+      const fcmBadge = data.fcmConfigurado
+        ? '<span style="color:#15803d; font-weight:800;">● FCM Ativo</span>'
+        : `<span style="color:#b45309; font-weight:800;">⚠ FCM Pendente</span> (${escapeHtml(data.fcmAviso || 'configure Service Account')})`;
+      resumoEl.innerHTML = `${fcmBadge} • Storage: <code>${escapeHtml(data.storageMode || '-')}</code> • Aparelhos ativos: <strong>${Number(data.totalAtivos || 0)}</strong>`;
+
+      const devs = Array.isArray(data.dispositivos) ? data.dispositivos : [];
+      if (devs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:#64748b;">Nenhum aparelho registrado no momento. Faça login no APK para vincular.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = devs.map(d => `
+        <tr>
+          <td style="font-weight:800; color:#0284c7;">${escapeHtml(d.alias)}</td>
+          <td><strong>${escapeHtml(d.codUsuario)}</strong></td>
+          <td>${escapeHtml(d.codEmpresa || '-')} / ${escapeHtml(d.codEstabel || '-')}</td>
+          <td>${escapeHtml(d.plataforma || 'android')}</td>
+          <td><code>${escapeHtml(d.fcmTokenMask || '-')}</code></td>
+          <td>${escapeHtml(d.updatedAt ? new Date(d.updatedAt).toLocaleString('pt-BR') : '-')}</td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      resumoEl.textContent = `Falha ao consultar status Push: ${err.message}`;
+    }
+  }
+
+  async function enviarPushTeste() {
+    const alias = (document.getElementById('push-test-alias')?.value || '').trim();
+    const codUsuario = (document.getElementById('push-test-usuar')?.value || '').trim();
+    const modulo = (document.getElementById('push-test-modulo')?.value || 'MLA').trim();
+    const mensagem = (document.getElementById('push-test-msg')?.value || '').trim();
+    if (!alias || !codUsuario) {
+      alert('Informe o ALIAS e o Usuário Datasul para enviar o Push de Teste.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alias, codUsuario, modulo, mensagem })
+      });
+      const data = await res.json();
+      alert(`${data.success ? '✓' : '⚠️'} ${data.mensagem || data.resultado?.status || 'Concluído'}`);
+      const pushSec = document.getElementById('push-admin-section');
+      if (pushSec && pushSec.style.display !== 'none') {
+        await carregarStatusPush();
+      }
+    } catch (err) {
+      alert(`Erro ao enviar push de teste: ${err.message}`);
+    }
   }
 
   function editarAlias(alias) {
@@ -563,6 +627,8 @@ const Datasul = (() => {
     document.getElementById('alias-input-emp-padrao').value = a.empresaPrincipal || '001';
     document.getElementById('alias-input-user-integ').value = a.usuarioIntegracao || '';
     document.getElementById('alias-input-pass-integ').value = '';
+    const pushEl = document.getElementById('alias-input-push-secret');
+    if (pushEl) pushEl.value = '';
     document.getElementById('alias-input-desc').value = a.descricao || '';
     const stEl = document.getElementById('alias-input-status');
     if (stEl) stEl.value = (a.status || 'ativo').toLowerCase();
@@ -572,7 +638,7 @@ const Datasul = (() => {
   }
 
   function limparFormAlias() {
-    ['alias-input-nome', 'alias-input-empresa', 'alias-input-url', 'alias-input-emp-padrao', 'alias-input-user-integ', 'alias-input-pass-integ', 'alias-input-desc'].forEach(id => {
+    ['alias-input-nome', 'alias-input-empresa', 'alias-input-url', 'alias-input-emp-padrao', 'alias-input-user-integ', 'alias-input-pass-integ', 'alias-input-push-secret', 'alias-input-desc'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
@@ -657,6 +723,7 @@ const Datasul = (() => {
     const empresaPrincipal = document.getElementById('alias-input-emp-padrao').value.trim() || '001';
     const usuarioIntegracao = document.getElementById('alias-input-user-integ').value.trim();
     const senhaIntegracao = document.getElementById('alias-input-pass-integ').value;
+    const pushSecret = (document.getElementById('alias-input-push-secret')?.value || '').trim();
     const descricao = document.getElementById('alias-input-desc').value.trim();
     const status = (document.getElementById('alias-input-status')?.value || 'ativo').trim().toLowerCase();
 
@@ -674,7 +741,7 @@ const Datasul = (() => {
       localStorage.setItem('coletor_deleted_aliases', JSON.stringify(deletedList));
     } catch (e) {}
 
-    const payloadBody = { alias, nomeEmpresa, pasoeUrl, empresaPrincipal, usuarioIntegracao, senhaIntegracao, descricao, status };
+    const payloadBody = { alias, nomeEmpresa, pasoeUrl, empresaPrincipal, usuarioIntegracao, senhaIntegracao, pushSecret, descricao, status };
 
     const res = await fetch('/api/discovery/aliases', {
       method: 'POST',
@@ -776,6 +843,8 @@ const Datasul = (() => {
     excluirAlias,
     excluirAliasAtual,
     testarAlias,
+    carregarStatusPush,
+    enviarPushTeste,
     resetarBaseDados
   };
 })();

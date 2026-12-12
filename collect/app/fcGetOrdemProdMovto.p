@@ -18,142 +18,162 @@ def temp-table tt-reporte no-undo like rep-prod use-index codigo
 {include/i-freeac.i}
 
 PROCEDURE pi-find:
-    
+
     DEFINE INPUT  PARAM jsonInput   AS JsonObject   NO-UNDO.
     DEFINE OUTPUT PARAM jsonOutput  AS JsonObject   NO-UNDO.
 
     DEFINE VAR oJsonPayloadObject   AS JsonObject   NO-UNDO.
     DEFINE VAR aJsonPayloadArray    AS JsonArray    NO-UNDO.
     DEFINE VAR iContPayload         AS INTEGER      NO-UNDO.
-    DEFINE VAR iPrimOrdManut        AS INTEGER      NO-UNDO.
     DEFINE VAR i-nrOrdProdu         AS INT          NO-UNDO.
-    DEFINE VAR c-dscSituacao        AS CHAR         NO-UNDO.
 
-    // Criacao do Retorno 
+    // Criacao do Retorno
     DEFINE VAR oJsonArray   AS JsonArray  NO-UNDO.
     DEFINE VAR oJsonOutput  AS JsonObject NO-UNDO.
-    
-  
-    
+
     bloco:
     DO ON ERROR UNDO, RETURN 'NOK'
        ON STOP  UNDO, RETURN 'NOK'.
 
         aJsonPayloadArray = NEW JsonArray().
-        aJsonPayloadArray = jsonInput:getJSONArray("payload") NO-ERROR.
+        IF jsonInput:Has("payload") THEN DO:
+            aJsonPayloadArray = jsonInput:getJSONArray("payload") NO-ERROR.
+            IF aJsonPayloadArray = ? OR aJsonPayloadArray:LENGTH = 0 THEN DO:
+                oJsonPayloadObject = CAST(jsonInput:getJSONObject("payload"), "JSONObject") NO-ERROR.
+                IF VALID-OBJECT(oJsonPayloadObject) THEN DO:
+                    aJsonPayloadArray = NEW JsonArray().
+                    aJsonPayloadArray:ADD(oJsonPayloadObject).
+                END.
+            END.
+        END.
+        ELSE DO:
+            aJsonPayloadArray:ADD(jsonInput).
+        END.
 
-        IF aJsonPayloadArray:LENGTH = 0 THEN DO:
-             oJsonPayloadObject = CAST(jsonInput:getJSONObject("payload"), "JSONObject") NO-ERROR. 
-             aJsonPayloadArray:ADD(oJsonPayloadObject). 
-        END.
-        IF NOT TYPE-OF(aJsonPayloadArray, JsonArray) THEN DO:
+        IF NOT TYPE-OF(aJsonPayloadArray, JsonArray) OR aJsonPayloadArray:LENGTH = 0 THEN DO:
             RUN setErrorResponse('Parƒmetro NÆo ‚ Array', OUTPUT jsonOutput).
-            RETURN 'NOK'. 
+            RETURN 'NOK'.
         END.
-        
+
         DO iContPayload = 1 TO aJsonPayloadArray:LENGTH ON ERROR UNDO, LEAVE:
-            //-- Cabecalho
             oJsonPayloadObject = aJsonPayloadArray:GetJsonObject(iContPayload).
-    
-            ASSIGN i-nrOrdProdu = oJsonPayloadObject:GetInteger("nrOrdProdu").
-        END.        
-        
-        ASSIGN iPrimOrdManut = 0.
-        FIND FIRST param-mi NO-LOCK NO-ERROR.
-        IF AVAIL param-mi THEN DO:
-            ASSIGN iPrimOrdManut = param-mi.prim-ord-man-mi.     
+
+            IF oJsonPayloadObject:Has("nrOrdProdu") AND NOT oJsonPayloadObject:IsNull("nrOrdProdu") THEN DO:
+                ASSIGN i-nrOrdProdu = oJsonPayloadObject:GetInteger("nrOrdProdu") NO-ERROR.
+                IF ERROR-STATUS:ERROR OR i-nrOrdProdu = 0 THEN
+                    ASSIGN i-nrOrdProdu = INTEGER(oJsonPayloadObject:GetCharacter("nrOrdProdu")) NO-ERROR.
+            END.
         END.
-        
-        FIND FIRST param-cp NO-LOCK NO-ERROR.
-        
-        
-        ASSIGN c-dscSituacao  = ''.
 
         ASSIGN oJsonArray  = NEW JsonArray()
                oJsonOutput = NEW JsonObject().
-               
-        EMPTY TEMP-TABLE tt-reporte.               
-               
+
+        EMPTY TEMP-TABLE tt-reporte.
+
         FIND FIRST ord-prod NO-LOCK
-            WHERE ord-prod.nr-ord-produ = i-nrOrdProdu NO-ERROR.               
-        if avail ord-prod then do:
-           for each  movto-estoq fields (nr-ord-produ   esp-docto   it-codigo)
-                  use-index operacao
-               where movto-estoq.nr-ord-produ = ord-prod.nr-ord-produ 
-                 and movto-estoq.esp-docto    = 1 
-                 and movto-estoq.it-codigo    =  ord-prod.it-codigo no-lock,
-               first rep-prod of movto-estoq no-lock
-               WHERE rep-prod.qt-estorno = 0.
-               
-               find tt-reporte where
-                    tt-reporte.nr-reporte = rep-prod.nr-reporte no-error.
-               if not avail tt-reporte then         
-               create tt-reporte.
-               buffer-copy rep-prod to tt-reporte
-                    ASSIGN tt-reporte.nr-trans = movto-estoq.nr-trans.
-           end.
-        
-           /*for each  rep-oper fields (nr-ord-produ   nr-reporte   it-codigo   op-codigo
-                                      cod-roteiro    op-seq)
-               where rep-oper.nr-ord-prod = ord-prod.nr-ord-prod no-lock,
-               first rep-prod
-               where rep-prod.nr-reporte  = rep-oper.nr-reporte no-lock:
-               find tt-reporte where
-                    tt-reporte.nr-reporte = rep-prod.nr-reporte no-error.
-               if not avail tt-reporte then
-                  create tt-reporte.
-               buffer-copy rep-prod to tt-reporte
-               assign tt-reporte.it-oper     = rep-oper.it-codigo
-                      tt-reporte.op-codigo   = rep-oper.op-codigo
-                      tt-reporte.cod-roteiro = rep-oper.cod-roteiro
-                      tt-reporte.sequencia   = rep-oper.op-seq.
-               for first oper-ord Fields(pto-controle nr-ord-prod op-codigo it-codigo cod-roteiro) where
-                    oper-ord.nr-ord-prod = ord-prod.nr-ord-prod and
-                    oper-ord.op-codigo   = rep-oper.op-codigo and
-                    oper-ord.it-codigo   = rep-oper.it-codigo and
-                    oper-ord.cod-roteiro = rep-oper.cod-roteiro no-lock.
-                    assign tt-reporte.pto-controle = oper-ord.pto-controle. 
-               end.      
-           end. */
-           
-           FOR EACH tt-reporte NO-LOCK,
-               FIRST ITEM OF tt-reporte NO-LOCK.
+            WHERE ord-prod.nr-ord-produ = i-nrOrdProdu NO-ERROR.
+        IF AVAIL ord-prod THEN DO:
+            /* Loop 1 (b10in379.w linhas 796-807): Reportes com movto-estoq esp-docto = 1 (ACA) */
+            FOR EACH movto-estoq NO-LOCK
+                USE-INDEX operacao
+                WHERE movto-estoq.nr-ord-produ = ord-prod.nr-ord-produ
+                  AND movto-estoq.esp-docto    = 1
+                  AND movto-estoq.it-codigo    = ord-prod.it-codigo,
+                FIRST rep-prod OF movto-estoq NO-LOCK:
+                IF rep-prod.qt-estorno > 0 THEN NEXT.
+                IF CAN-FIND(FIRST movto-mat
+                            WHERE movto-mat.nr-reporte   = rep-prod.nr-reporte
+                              AND movto-mat.it-codigo    = ord-prod.it-codigo
+                              AND movto-mat.esp-docto    = 8
+                              AND movto-mat.nr-ord-produ = ord-prod.nr-ord-produ
+                            NO-LOCK) THEN NEXT.
 
-               oJsonOutput = NEW JsonObject().
-               oJsonOutput:ADD("nrOrdProdu",      string(ord-prod.nr-ord-produ)).
-               oJsonOutput:ADD("itCodigo",        tt-reporte.it-codigo).
-               oJsonOutput:ADD("descItem",        ITEM.desc-item).
-               oJsonOutput:ADD("qtOrdem",         ord-prod.qt-ordem).
-               oJsonOutput:ADD("qtProduzida",     ord-prod.qt-produzida).
-               oJsonOutput:ADD("qtRefugada",      ord-prod.qt-refugada).
-               oJsonOutput:ADD("codEstabel",      ord-prod.cod-estabel).
-               oJsonOutput:ADD("codDepos",        tt-reporte.cod-depos).         
-               oJsonOutput:ADD("loteSerie",       tt-reporte.lote-serie).               
-               oJsonOutput:ADD("codRefer",        tt-reporte.cod-refer).
-               oJsonOutput:ADD("tipoConEst",      ITEM.tipo-con-est ).
-               oJsonOutput:ADD("locUnica",        ITEM.loc-unica ).
+                FIND tt-reporte
+                    WHERE tt-reporte.nr-reporte = rep-prod.nr-reporte NO-ERROR.
+                IF NOT AVAIL tt-reporte THEN DO:
+                    CREATE tt-reporte.
+                    BUFFER-COPY rep-prod TO tt-reporte.
+                END.
+                ASSIGN tt-reporte.nr-trans = movto-estoq.nr-trans.
+            END.
 
-               oJsonOutput:ADD("qtReporte",       tt-reporte.qt-reporte).
-               oJsonOutput:ADD("nrReporte",       tt-reporte.nr-reporte).
-               oJsonOutput:ADD("nroDocto",        tt-reporte.nro-docto).
-               oJsonOutput:ADD("serie",           tt-reporte.serie).
-               oJsonOutput:ADD("codLocaliz",      tt-reporte.cod-localiz).
-               oJsonOutput:ADD("nrTrans",         tt-reporte.nr-trans).
-               oJsonOutput:ADD("dtReporte",       tt-reporte.data).
-               
-               oJsonArray :ADD(oJsonOutput).           
-           
-           END.
-        end.                 
-               
-               
+            /* Loop 2 (b10in379.w linhas 809-830): Reportes por operacao (rep-oper -> rep-prod) */
+            FOR EACH rep-oper NO-LOCK
+                WHERE rep-oper.nr-ord-produ = ord-prod.nr-ord-produ,
+                FIRST rep-prod NO-LOCK
+                WHERE rep-prod.nr-reporte = rep-oper.nr-reporte:
+                IF rep-prod.qt-estorno > 0 THEN NEXT.
+                IF CAN-FIND(FIRST movto-mat
+                            WHERE movto-mat.nr-reporte   = rep-prod.nr-reporte
+                              AND movto-mat.it-codigo    = ord-prod.it-codigo
+                              AND movto-mat.esp-docto    = 8
+                              AND movto-mat.nr-ord-produ = ord-prod.nr-ord-produ
+                            NO-LOCK) THEN NEXT.
 
+                FIND tt-reporte
+                    WHERE tt-reporte.nr-reporte = rep-prod.nr-reporte NO-ERROR.
+                IF NOT AVAIL tt-reporte THEN DO:
+                    CREATE tt-reporte.
+                    BUFFER-COPY rep-prod TO tt-reporte.
+                END.
+                ASSIGN tt-reporte.it-oper     = rep-oper.it-codigo
+                       tt-reporte.op-codigo   = rep-oper.op-codigo
+                       tt-reporte.cod-roteiro = rep-oper.cod-roteiro
+                       tt-reporte.sequencia   = rep-oper.op-seq.
 
-        jsonOutput = JsonAPIResponseBuilder:OK(oJsonArray, FALSE). 
+                FIND FIRST oper-ord
+                    WHERE oper-ord.nr-ord-produ = ord-prod.nr-ord-produ
+                      AND oper-ord.op-codigo    = rep-oper.op-codigo
+                      AND oper-ord.it-codigo    = rep-oper.it-codigo
+                      AND oper-ord.cod-roteiro  = rep-oper.cod-roteiro
+                    NO-LOCK NO-ERROR.
+                IF AVAIL oper-ord THEN
+                    ASSIGN tt-reporte.pto-controle = oper-ord.pto-controle.
+            END.
+
+            FOR EACH tt-reporte NO-LOCK,
+                FIRST ITEM OF tt-reporte NO-LOCK
+                BY tt-reporte.nr-reporte DESC:
+
+                oJsonOutput = NEW JsonObject().
+                oJsonOutput:ADD("nrOrdProdu",      STRING(ord-prod.nr-ord-produ)).
+                oJsonOutput:ADD("itCodigo",        tt-reporte.it-codigo).
+                oJsonOutput:ADD("descItem",        fn-free-accent(ITEM.desc-item)).
+                oJsonOutput:ADD("qtOrdem",         ord-prod.qt-ordem).
+                oJsonOutput:ADD("qtProduzida",     ord-prod.qt-produzida).
+                oJsonOutput:ADD("qtRefugada",      ord-prod.qt-refugada).
+                oJsonOutput:ADD("codEstabel",      ord-prod.cod-estabel).
+                oJsonOutput:ADD("codDepos",        tt-reporte.cod-depos).
+                oJsonOutput:ADD("loteSerie",       tt-reporte.lote-serie).
+                oJsonOutput:ADD("codRefer",        tt-reporte.cod-refer).
+                oJsonOutput:ADD("tipoConEst",      ITEM.tipo-con-est).
+                oJsonOutput:ADD("locUnica",        ITEM.loc-unica).
+
+                oJsonOutput:ADD("qtReporte",       tt-reporte.qt-reporte).
+                oJsonOutput:ADD("qtEstorno",       tt-reporte.qt-estorno).
+                oJsonOutput:ADD("qtAprCond",       tt-reporte.qt-apr-cond).
+                oJsonOutput:ADD("qtRefugo",        tt-reporte.qt-refugo).
+                oJsonOutput:ADD("nrReporte",       tt-reporte.nr-reporte).
+                oJsonOutput:ADD("nroDocto",        tt-reporte.nro-docto).
+                oJsonOutput:ADD("serie",           tt-reporte.serie-docto).
+                oJsonOutput:ADD("codLocaliz",      tt-reporte.cod-localiz).
+                oJsonOutput:ADD("nrTrans",         tt-reporte.nr-trans).
+                oJsonOutput:ADD("dtReporte",       tt-reporte.data).
+                oJsonOutput:ADD("opCodigo",        tt-reporte.op-codigo).
+                oJsonOutput:ADD("codRoteiro",      tt-reporte.cod-roteiro).
+                oJsonOutput:ADD("ptoControle",     tt-reporte.pto-controle).
+                oJsonOutput:ADD("sequencia",       tt-reporte.sequencia).
+                oJsonOutput:ADD("repProd",         tt-reporte.rep-prod).
+                oJsonOutput:ADD("estadoOp",        ord-prod.estado).
+
+                oJsonArray:ADD(oJsonOutput).
+            END.
+        END.
+
+        jsonOutput = JsonAPIResponseBuilder:OK(oJsonArray, FALSE).
 
     END.
 
     RETURN 'OK':U.
 
 END PROCEDURE.
-

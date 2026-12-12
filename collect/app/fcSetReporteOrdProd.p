@@ -1,4 +1,4 @@
-﻿{utp/ut-api.i}
+{utp/ut-api.i}
 {utp/ut-api-utils.i}
 {utp/ut-api-action.i pi-find PUT /~*}
 {utp/ut-api-notfound.i}

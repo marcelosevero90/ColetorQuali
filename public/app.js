@@ -168,6 +168,14 @@ const App = (() => {
       }));
     }
 
+    if (window.PushManager && typeof window.PushManager.init === 'function') {
+      window.PushManager.init({
+        getSession: () => state.session,
+        navegar,
+        mostrarAviso
+      });
+    }
+
     let codMobile = localStorage.getItem('datasul_cod_mobile');
     if (!codMobile) {
       codMobile = 'COL-' + Math.floor(1000 + Math.random() * 9000);
@@ -227,6 +235,33 @@ const App = (() => {
         onBloqueioCarga: () => {
           mostrarAviso('⏳ Carga offline em andamento! Aguarde a conclusão para evitar perda de dados.', 'warning');
         }
+      });
+    }
+
+    if (window.NovosModulos && typeof window.NovosModulos.init === 'function') {
+      window.NovosModulos.init({
+        getState: () => state,
+        getContainer: () => container,
+        pasoeFetch,
+        extrairLista,
+        isOnline,
+        escapeHtml,
+        formatarDataBr,
+        normalizarDataIso,
+        mostrarLoading,
+        ocultarLoading,
+        mostrarAviso,
+        navegar,
+        atualizarBarraStatus,
+        registrarAuditoria: registrarAuditoriaSafe,
+        abrirScannerCamera,
+        bloquearAcesso,
+        temPermissaoRecebimentoFisico,
+        temPermissaoEstornoOrdem,
+        temPermissaoCompras,
+        temPermissaoComprasMLA,
+        temPermissaoPedidosVenda,
+        temPermissaoPedidosVendaAvalCred
       });
     }
 
@@ -406,38 +441,51 @@ const App = (() => {
     ocultarLoading();
   }
 
+  function isPermTrue(val) {
+    if (val === true || val === 1) return true;
+    const norm = String(val ?? '').trim().toLowerCase();
+    return norm === 'true' || norm === '1' || norm === 'yes';
+  }
+
   function temPermissaoEstoque() {
     const p = state.session?.paramUsuario;
     if (!p) return true;
-    return p.permEstoque === true || p.permEstoque === 'true' || p.permEstoque === 1;
+    return isPermTrue(p.permEstoque);
+  }
+
+  function temPermissaoRecebimentoFisico() {
+    const p = state.session?.paramUsuario;
+    if (!p) return false;
+    if (!temPermissaoEstoque()) return false;
+    return isPermTrue(p.permEstoqReqRec);
   }
 
   function temPermissaoInventario() {
     const p = state.session?.paramUsuario;
     if (!p) return true;
     if (!temPermissaoEstoque()) return false;
-    return Boolean(p.permEstoqReqInv === true || p.permEstoqReqInv === 'true' || p.permEstoqReqInv === 1);
+    return isPermTrue(p.permEstoqReqInv);
   }
 
   function temPermissaoTransferencia() {
     const p = state.session?.paramUsuario;
     if (!p) return true;
     if (!temPermissaoEstoque()) return false;
-    return Boolean(p.permEstoqReqMov === true || p.permEstoqReqMov === 'true' || p.permEstoqReqMov === 1);
+    return isPermTrue(p.permEstoqReqMov);
   }
 
   function temPermissaoReqAtendimento() {
     const p = state.session?.paramUsuario;
     if (!p) return true;
     if (!temPermissaoEstoque()) return false;
-    return Boolean(p.permEstoqReqAte === true || p.permEstoqReqAte === 'true' || p.permEstoqReqAte === 1);
+    return isPermTrue(p.permEstoqReqAte);
   }
 
   function temPermissaoReqDevolucao() {
     const p = state.session?.paramUsuario;
     if (!p) return true;
     if (!temPermissaoEstoque()) return false;
-    return Boolean(p.permEstoqReqDev === true || p.permEstoqReqDev === 'true' || p.permEstoqReqDev === 1);
+    return isPermTrue(p.permEstoqReqDev);
   }
 
   function temPermissaoRequisicoes() {
@@ -447,14 +495,57 @@ const App = (() => {
   function temPermissaoProducao() {
     const p = state.session?.paramUsuario;
     if (!p) return false;
-    return Boolean(p.permProducao === true || p.permProducao === 'true' || p.permProducao === 1);
+    return isPermTrue(p.permProducao);
   }
 
   function temPermissaoReporteOrdem() {
     const p = state.session?.paramUsuario;
     if (!p) return false;
     if (!temPermissaoProducao()) return false;
-    return Boolean(p.permRepRepOrd === true || p.permRepRepOrd === 'true' || p.permRepRepOrd === 1);
+    return isPermTrue(p.permRepRepOrd);
+  }
+
+  function temPermissaoEstornoOrdem() {
+    const p = state.session?.paramUsuario;
+    if (!p) return false;
+    if (!temPermissaoProducao()) return false;
+    return isPermTrue(p.permEstOrdProd);
+  }
+
+  function temPermissaoCompras() {
+    const p = state.session?.paramUsuario;
+    if (!p) return false;
+    return isPermTrue(p.permCompras);
+  }
+
+  function temPermissaoComprasMLA() {
+    const p = state.session?.paramUsuario;
+    if (!p) return false;
+    if (!temPermissaoCompras()) return false;
+    return isPermTrue(p.permComprMLA);
+  }
+
+  function temPermissaoCredito() {
+    const p = state.session?.paramUsuario;
+    if (!p) return false;
+    return isPermTrue(p.permCredito);
+  }
+
+  function temPermissaoPedidosVenda() {
+    const p = state.session?.paramUsuario;
+    if (!p) return false;
+    return isPermTrue(p.permCredito);
+  }
+
+  function temPermissaoPedidosVendaAvalCred() {
+    const p = state.session?.paramUsuario;
+    if (!p) return false;
+    if (!temPermissaoPedidosVenda()) return false;
+    return isPermTrue(p.permCredAvCli);
+  }
+
+  function avisoModuloEmImplantacao(modulo) {
+    alert(`🚧 Módulo em Implantação\n\nO módulo "${modulo}" está em processo de implantação e será liberado em uma próxima atualização do Coletor Quali.`);
   }
 
   function bloquearAcesso(modulo, campo) {
@@ -517,6 +608,42 @@ const App = (() => {
       return;
     }
 
+    if (tela.startsWith('recebimento_fisico') && !temPermissaoRecebimentoFisico()) {
+      bloquearAcesso('Recebimento Físico', 'permEstoqReqRec');
+      if (state.telaAtual !== 'menu') navegar('menu');
+      return;
+    }
+
+    if (tela.startsWith('producao_estorno') && !temPermissaoEstornoOrdem()) {
+      bloquearAcesso('Estorno de Ordem de Produção', 'permEstOrdProd');
+      if (state.telaAtual !== 'menu') navegar('menu');
+      return;
+    }
+
+    if (tela.startsWith('compras') && !temPermissaoCompras()) {
+      bloquearAcesso('Módulo de Compras', 'permCompras');
+      if (state.telaAtual !== 'menu') navegar('menu');
+      return;
+    }
+
+    if (tela.startsWith('compras_mla') && !temPermissaoComprasMLA()) {
+      bloquearAcesso('Aprovação MLA', 'permComprMLA');
+      if (state.telaAtual !== 'menu') navegar('menu');
+      return;
+    }
+
+    if (tela.startsWith('pedidos') && !temPermissaoPedidosVenda()) {
+      bloquearAcesso('Módulo de Pedidos de Venda', 'permCredito');
+      if (state.telaAtual !== 'menu') navegar('menu');
+      return;
+    }
+
+    if (tela.startsWith('pedidos_aval_cred') && !temPermissaoPedidosVendaAvalCred()) {
+      bloquearAcesso('Avaliação de Crédito de Pedidos', 'permCredAvCli');
+      if (state.telaAtual !== 'menu') navegar('menu');
+      return;
+    }
+
     state.telaAtual = tela;
 
     const footer = document.getElementById('app-footer');
@@ -537,7 +664,8 @@ const App = (() => {
           tela === 'estoque_menu' ||
           tela.startsWith('inventario') ||
           tela.startsWith('transferencia') ||
-          tela.startsWith('requisic')
+          tela.startsWith('requisic') ||
+          tela.startsWith('recebimento')
         );
 
         btn.classList.toggle('active', btn.dataset.tab === tela || isEstoqueActive);
@@ -563,8 +691,14 @@ const App = (() => {
       case 'requisicoes_menu': renderTelaRequisicoesMenu(); break;
       case 'requisicao_atendimento': renderTelaRequisicaoAtendimento(params); break;
       case 'requisicao_devolucao': renderTelaRequisicaoDevolucao(params); break;
+      case 'recebimento_fisico': NovosModulos.renderTelaRecebimentoFisico(params); break;
       case 'producao_menu': renderTelaProducaoMenu(); break;
       case 'producao_reporte': renderTelaReporteOrdem(params); break;
+      case 'producao_estorno': NovosModulos.renderTelaEstornoOrdem(params); break;
+      case 'compras_menu': NovosModulos.renderTelaComprasMenu(); break;
+      case 'compras_mla': NovosModulos.renderTelaComprasMLA(params); break;
+      case 'pedidos_venda_menu': NovosModulos.renderTelaPedidosVendaMenu(); break;
+      case 'pedidos_aval_cred': NovosModulos.renderTelaPedidosAvalCred(params); break;
       case 'historico_contagens': renderTelaHistoricoContagens(); break;
       case 'sincronizacao': renderTelaSincronizacao(); break;
       default: renderTelaMenu();
@@ -643,6 +777,122 @@ const App = (() => {
       if (cod) set.add(DB.normalizarEmpresa(cod));
     });
     return Array.from(set);
+  }
+
+  async function consultarParamUsuarioOnline(usuarioReal, codEmpresaAlvo, authHeader = null) {
+    const emp = DB.normalizarEmpresa(codEmpresaAlvo || state.session?.codEmpresa || '001');
+    const chamar = async (incluirEmpresaBody) => {
+      const bodyObj = incluirEmpresaBody
+        ? {
+            codEmpresa: emp,
+            epCodigo: emp,
+            usuario: usuarioReal,
+            payload: [{ codEmpresa: emp, epCodigo: emp, usuario: usuarioReal }]
+          }
+        : {
+            usuario: usuarioReal,
+            payload: [{ usuario: usuarioReal }]
+          };
+      const res = await pasoeFetch('/fcGetParamUsuario', {
+        method: 'PUT',
+        companyId: emp,
+        authHeader: authHeader || state.session?.authHeader,
+        body: JSON.stringify(bodyObj)
+      });
+      const data = await res.json().catch(() => ({}));
+      return { res, data, lista: extrairLista(data) };
+    };
+
+    let tentativa = await chamar(true);
+    if (!tentativa.res.ok || tentativa.data?.type === 'ERROR' || tentativa.data?.success === false) {
+      throw new Error(tentativa.data?.message || tentativa.data?.detailedMessage || tentativa.data?.mensagem || `Erro HTTP ${tentativa.res.status} ao consultar parâmetros do usuário (fcGetParamUsuario).`);
+    }
+
+    // Fallback sem codEmpresa/epCodigo no body caso o registro no FMSC0101 use ep-codigo sem zero à esquerda (ex.: "1" vs "001")
+    if (tentativa.lista.length === 0 || Number(tentativa.lista[0]?.situacao) === 0) {
+      const fallback = await chamar(false);
+      if (fallback.res.ok && fallback.data?.type !== 'ERROR' && fallback.data?.success !== false && fallback.lista.length > 0 && Number(fallback.lista[0]?.situacao) !== 0) {
+        tentativa = fallback;
+      }
+    }
+
+    return {
+      data: tentativa.data,
+      lista: tentativa.lista,
+      item: tentativa.lista[0] || null
+    };
+  }
+
+  async function atualizarParamUsuarioSessao(novoParam, codEmpresaAlvo = null) {
+    if (!novoParam || typeof novoParam !== 'object') return null;
+    const emp = DB.normalizarEmpresa(codEmpresaAlvo || novoParam.codEmpresa || state.session?.codEmpresa || '001');
+    const prev = state.session?.paramUsuario || {};
+    const merged = {
+      ...prev,
+      ...novoParam,
+      empresas: (Array.isArray(novoParam.empresas) && novoParam.empresas.length > 0)
+        ? novoParam.empresas
+        : (Array.isArray(prev.empresas) ? prev.empresas : [])
+    };
+    state.session.paramUsuario = merged;
+    const emps = extrairEmpresasPermitidas(merged);
+    if (emps.length > 0) {
+      state.session.empresasPermitidas = emps;
+    }
+    try {
+      await DB.bulkPut('fmsc_usuar_mestre', [merged], emp);
+    } catch (e) {
+      console.warn('Falha ao persistir fmsc_usuar_mestre:', e.message);
+    }
+    return merged;
+  }
+
+  async function recarregarPermissoesUsuario(silencioso = false) {
+    if (!state.session?.codUsuario) return null;
+    if (!isOnline()) {
+      if (!silencioso) {
+        mostrarAviso('Sem conexão online no momento. Conecte-se para atualizar as permissões do FMSC0101.', 'warning');
+      }
+      return null;
+    }
+    const usuarioReal = state.session.codUsuario;
+    const codEmpresa = state.session.codEmpresa || '001';
+    if (!silencioso) mostrarLoading('Atualizando Permissões', `Consultando FMSC0101 (Empresa ${codEmpresa})...`);
+    try {
+      const { item } = await consultarParamUsuarioOnline(usuarioReal, codEmpresa, state.session.authHeader);
+      if (!item || Number(item.situacao) === 0) {
+        if (!silencioso) {
+          mostrarAviso(`Usuário '${usuarioReal}' não encontrado/habilitado no FMSC0101 para a empresa ${codEmpresa}.`, 'warning');
+        }
+        return null;
+      }
+      await atualizarParamUsuarioSessao(item, codEmpresa);
+      if (state.telaAtual === 'menu') renderTelaMenu();
+      else if (state.telaAtual === 'estoque_menu') renderTelaEstoqueMenu();
+      else if (state.telaAtual === 'producao_menu' && typeof renderTelaProducaoMenu === 'function') renderTelaProducaoMenu();
+      else if (state.telaAtual === 'compras_menu' && window.NovosModulos) NovosModulos.renderTelaComprasMenu();
+      else if (state.telaAtual === 'pedidos_venda_menu' && window.NovosModulos) NovosModulos.renderTelaPedidosVendaMenu();
+
+      if (!silencioso) {
+        const ativos = [];
+        if (temPermissaoEstoque()) ativos.push('Estoque');
+        if (temPermissaoProducao()) ativos.push('Produção');
+        if (temPermissaoCompras()) ativos.push('Compras');
+        if (temPermissaoPedidosVenda()) ativos.push('Pedidos de Venda');
+        mostrarAviso(
+          ativos.length > 0
+            ? `Permissões atualizadas! Módulos liberados: ${ativos.join(', ')}.`
+            : 'Permissões atualizadas, mas nenhum módulo está liberado no FMSC0101.',
+          ativos.length > 0 ? 'success' : 'warning'
+        );
+      }
+      return item;
+    } catch (err) {
+      if (!silencioso) mostrarAviso('Erro ao atualizar permissões: ' + err.message, 'error');
+      return null;
+    } finally {
+      if (!silencioso) ocultarLoading();
+    }
   }
 
   // =========================================================================
@@ -938,10 +1188,10 @@ const App = (() => {
         }
 
         if (paramLocal) {
-          const temEstoque = paramLocal.permEstoque === true || paramLocal.permEstoque === 'true' || paramLocal.permEstoque === 1;
-          const temCompras = Boolean(paramLocal.permCompras);
-          const temProducao = Boolean(paramLocal.permProducao);
-          const temCredito = Boolean(paramLocal.permCredito);
+          const temEstoque = isPermTrue(paramLocal.permEstoque);
+          const temCompras = isPermTrue(paramLocal.permCompras);
+          const temProducao = isPermTrue(paramLocal.permProducao);
+          const temCredito = isPermTrue(paramLocal.permCredito);
           if (!temEstoque && !temCompras && !temProducao && !temCredito) {
             throw new Error(`Usuário '${usuario}' sem permissão de acesso a módulos no FMSC0101.`);
           }
@@ -971,6 +1221,9 @@ const App = (() => {
         localStorage.setItem('datasul_company_id', codEmpresa);
         localStorage.setItem('coletor_ultima_empresa', codEmpresa);
         atualizarBarraStatus();
+        if (window.PushManager && typeof window.PushManager.registrarSessao === 'function') {
+          window.PushManager.registrarSessao(state.session).catch(() => {});
+        }
         navegar('menu');
         return;
       }
@@ -1025,20 +1278,7 @@ const App = (() => {
 
       // 3. Consulta parâmetros do usuário e empresas habilitadas (fcGetParamUsuario -> fmsc-usuar-mestre + segur_empres_usuar)
       let paramUsuario = null;
-      const resParam = await pasoeFetch('/fcGetParamUsuario', {
-        method: 'PUT',
-        companyId: empresaAdmin,
-        authHeader,
-        body: JSON.stringify({
-          usuario: usuarioReal,
-          payload: [{ usuario: usuarioReal }]
-        })
-      });
-      const dataParam = await resParam.json().catch(() => ({}));
-      if (!resParam.ok || dataParam.type === 'ERROR' || dataParam.success === false) {
-        throw new Error(dataParam.message || dataParam.detailedMessage || dataParam.mensagem || `Erro HTTP ${resParam.status} ao consultar parâmetros do usuário (fcGetParamUsuario).`);
-      }
-      const listaP = extrairLista(dataParam);
+      const { lista: listaP } = await consultarParamUsuarioOnline(usuarioReal, empresaAdmin, authHeader);
       if (listaP.length === 0) {
         throw new Error(`O serviço fcGetParamUsuario não retornou parâmetros para o usuário '${usuarioReal}' na empresa ${empresaAdmin}.`);
       }
@@ -1047,10 +1287,10 @@ const App = (() => {
       if (Number(paramUsuario.situacao) === 0) {
         throw new Error(`Usuário '${usuarioReal}' não habilitado no FMSC0101 para a empresa ${empresaAdmin}.`);
       }
-      const temEstoque = paramUsuario.permEstoque === true || paramUsuario.permEstoque === 'true' || paramUsuario.permEstoque === 1;
-      const temCompras = Boolean(paramUsuario.permCompras);
-      const temProducao = Boolean(paramUsuario.permProducao);
-      const temCredito = Boolean(paramUsuario.permCredito);
+      const temEstoque = isPermTrue(paramUsuario.permEstoque);
+      const temCompras = isPermTrue(paramUsuario.permCompras);
+      const temProducao = isPermTrue(paramUsuario.permProducao);
+      const temCredito = isPermTrue(paramUsuario.permCredito);
       if (!temEstoque && !temCompras && !temProducao && !temCredito) {
         throw new Error(`Usuário '${usuarioReal}' sem permissão de acesso a módulos no FMSC0101 para a empresa ${empresaAdmin}.`);
       }
@@ -1128,6 +1368,9 @@ const App = (() => {
       localStorage.setItem('datasul_company_id', codEmpresa);
       localStorage.setItem('coletor_ultima_empresa', codEmpresa);
       atualizarBarraStatus();
+      if (window.PushManager && typeof window.PushManager.registrarSessao === 'function') {
+        window.PushManager.registrarSessao(state.session).catch(() => {});
+      }
 
       // 5. Se for login real (não demo), expurga qualquer resíduo mock anterior de inventário
       if (alias !== 'demo') {
@@ -1157,6 +1400,9 @@ const App = (() => {
 
   async function logoff() {
     if (!confirm('Deseja encerrar a sessão atual?')) return;
+    if (window.PushManager && typeof window.PushManager.desregistrarSessao === 'function') {
+      await window.PushManager.desregistrarSessao(state.session).catch(() => {});
+    }
     if (window.BackupManager && typeof window.BackupManager.flush === 'function') {
       await window.BackupManager.flush({ motivo: 'LOGOFF', forcar: true }).catch(() => {});
     }
@@ -1196,6 +1442,108 @@ const App = (() => {
     const qtdSync = await DB.getQtdPendenciasSync(codEmpresa);
     const podeEstoque = temPermissaoEstoque();
     const podeProducao = temPermissaoProducao();
+    const podeCompras = temPermissaoCompras();
+    const podePedidosVenda = temPermissaoPedidosVenda();
+
+    // Separa módulos ativos (destaque) dos inativos (botões compactos abaixo)
+    const modulosSistema = [
+      {
+        id: 'estoque',
+        nome: 'Estoque',
+        ativo: podeEstoque,
+        implantado: true,
+        icone: '📦',
+        borderColor: '#0284c7',
+        iconBg: '#e0f2fe',
+        iconColor: '#0284c7',
+        titleColor: '#0284c7',
+        desc: 'Inventário, transf., req. e recebimento',
+        onClickAtivo: "App.navegar('estoque_menu')",
+        onClickInativo: "App.bloquearAcesso('Módulo de Estoque', 'permEstoque')",
+        statusInativo: 'Bloqueado',
+        isBloqueado: true
+      },
+      {
+        id: 'producao',
+        nome: 'Produção',
+        ativo: podeProducao,
+        implantado: true,
+        icone: '🏭',
+        borderColor: '#d97706',
+        iconBg: '#fef3c7',
+        iconColor: '#d97706',
+        titleColor: '#b45309',
+        desc: 'Reporte e estorno de ordens de produção',
+        onClickAtivo: "App.navegar('producao_menu')",
+        onClickInativo: "App.bloquearAcesso('Módulo de Produção', 'permProducao')",
+        statusInativo: 'Bloqueado',
+        isBloqueado: true
+      },
+      {
+        id: 'compras',
+        nome: 'Compras',
+        ativo: podeCompras,
+        implantado: true,
+        icone: '🛒',
+        borderColor: '#059669',
+        iconBg: '#ecfdf5',
+        iconColor: '#059669',
+        titleColor: '#047857',
+        desc: 'Aprovações MLA de documentos',
+        onClickAtivo: "App.navegar('compras_menu')",
+        onClickInativo: "App.bloquearAcesso('Módulo de Compras', 'permCompras')",
+        statusInativo: 'Bloqueado',
+        isBloqueado: true
+      },
+      {
+        id: 'pedidos_venda',
+        nome: 'Pedidos de Venda',
+        ativo: podePedidosVenda,
+        implantado: true,
+        icone: '📋',
+        borderColor: '#7c3aed',
+        iconBg: '#f3e8ff',
+        iconColor: '#7c3aed',
+        titleColor: '#6d28d9',
+        desc: 'Avaliação e liberação de crédito',
+        onClickAtivo: "App.navegar('pedidos_venda_menu')",
+        onClickInativo: "App.bloquearAcesso('Módulo de Pedidos de Venda', 'permCredito')",
+        statusInativo: 'Bloqueado',
+        isBloqueado: true
+      }
+    ];
+
+    const modulosAtivos = modulosSistema.filter(m => m.ativo);
+    const modulosInativos = modulosSistema.filter(m => !m.ativo);
+
+    const htmlModulosAtivos = modulosAtivos.length > 0 ? `
+      <div class="home-service-grid ${modulosAtivos.length === 1 ? 'is-single-active' : ''}">
+        ${modulosAtivos.map(m => `
+          <button type="button" class="home-service-card is-active" style="border: 2px solid ${m.borderColor}; background: #ffffff;" onclick="${m.onClickAtivo}">
+            <div class="home-card-icon-wrap" style="background:${m.iconBg}; color:${m.iconColor}; font-size:24px;">${m.icone}</div>
+            <div class="home-card-title" style="color: ${m.titleColor}; font-size: 15px; font-weight: 800;">${escapeHtml(m.nome)}</div>
+            <div class="home-card-desc">${escapeHtml(m.desc)}</div>
+          </button>
+        `).join('')}
+      </div>
+    ` : '';
+
+    const htmlModulosInativos = modulosInativos.length > 0 ? `
+      <div class="home-inactive-modules-wrap" style="${modulosAtivos.length === 0 ? 'margin-top: 0;' : ''}">
+        ${modulosAtivos.length > 0 ? '<div class="home-inactive-modules-label">Módulos Inativos</div>' : ''}
+        <div class="home-inactive-modules-grid">
+          ${modulosInativos.map(m => `
+            <button type="button" class="home-module-inactive-btn" onclick="${m.onClickInativo}" title="${escapeHtml(m.nome)} — ${escapeHtml(m.statusInativo)}">
+              <div class="home-module-inactive-icon">${m.isBloqueado ? '🔒' : m.icone}</div>
+              <div class="home-module-inactive-text">
+                <div class="home-module-inactive-title">${escapeHtml(m.nome)}</div>
+                <div class="home-module-inactive-status ${m.isBloqueado ? 'is-blocked' : ''}">${m.isBloqueado ? '🔒 Bloqueado' : escapeHtml(m.statusInativo)}</div>
+              </div>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    ` : '';
 
     container.innerHTML = `
       <!-- Banner Superior -->
@@ -1220,35 +1568,8 @@ const App = (() => {
 
       <div class="home-section-title">Módulos do Sistema</div>
 
-      <div class="home-service-grid">
-        ${podeEstoque ? `
-          <button type="button" class="home-service-card is-active" style="border: 2px solid #0284c7; background: #ffffff;" onclick="App.navegar('estoque_menu')">
-            <div class="home-card-icon-wrap" style="background:#e0f2fe; color:#0284c7; font-size:24px;">📦</div>
-            <div class="home-card-title" style="color: #0284c7; font-size: 15px; font-weight: 800;">Estoque</div>
-            <div class="home-card-desc">Contagem física, transferências e requisições</div>
-          </button>
-        ` : `
-          <button type="button" class="home-service-card" style="opacity: 0.55; cursor: not-allowed; border-color: #cbd5e1; background: #f8fafc;" onclick="App.bloquearAcesso('Módulo de Estoque', 'permEstoque')">
-            <div class="home-card-icon-wrap" style="background:#f1f5f9; color:#94a3b8; font-size:24px;">🔒</div>
-            <div class="home-card-title" style="color: #64748b; font-size: 15px; font-weight: 800;">Estoque</div>
-            <div class="home-card-desc" style="color: #ef4444; font-weight: 700;">Bloqueado</div>
-          </button>
-        `}
-
-        ${podeProducao ? `
-          <button type="button" class="home-service-card is-active" style="border: 2px solid #d97706; background: #ffffff;" onclick="App.navegar('producao_menu')">
-            <div class="home-card-icon-wrap" style="background:#fef3c7; color:#d97706; font-size:24px;">🏭</div>
-            <div class="home-card-title" style="color: #b45309; font-size: 15px; font-weight: 800;">Produção</div>
-            <div class="home-card-desc">Chão de fábrica e reportes</div>
-          </button>
-        ` : `
-          <button type="button" class="home-service-card" style="opacity: 0.55; cursor: not-allowed; border-color: #cbd5e1; background: #f8fafc;" onclick="App.bloquearAcesso('Módulo de Produção', 'permProducao')">
-            <div class="home-card-icon-wrap" style="background:#f1f5f9; color:#94a3b8; font-size:24px;">🔒</div>
-            <div class="home-card-title" style="color: #64748b; font-size: 15px; font-weight: 800;">Produção</div>
-            <div class="home-card-desc" style="color: #ef4444; font-weight: 700;">Bloqueado</div>
-          </button>
-        `}
-      </div>
+      ${htmlModulosAtivos}
+      ${htmlModulosInativos}
 
       <div class="home-section-title" style="margin-top: 18px;">Ferramentas do Coletor</div>
 
@@ -1276,14 +1597,17 @@ const App = (() => {
         <div class="home-user-left">
           <div class="home-user-avatar">👤</div>
           <div style="flex: 1; min-width: 0;">
-            <div class="home-user-name">${escapeHtml(usuario)}</div>
+            <div class="home-user-name">${escapeHtml(usuario)} <span style="font-size: 9.5px; font-weight: 700; color: #94a3b8; margin-left: 4px;">v3.9</span></div>
             <div class="home-user-estabel">
               Emp <strong>${escapeHtml(codEmpresa)}</strong> • Fil <strong>${escapeHtml(filial)}</strong>
               <div style="font-size: 10px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(nomeFilial)}</div>
             </div>
           </div>
         </div>
-        <button class="btn btn-secondary" style="width: auto; padding: 5px 10px; font-size: 11px;" onclick="App.navegar('estabelecimentos')">Trocar ▾</button>
+        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+          <button type="button" class="btn btn-secondary" style="width: auto; padding: 5px 8px; font-size: 11px;" onclick="App.recarregarPermissoesUsuario()" title="Atualizar permissões de módulos do FMSC0101">🔄 Permissões</button>
+          <button type="button" class="btn btn-secondary" style="width: auto; padding: 5px 10px; font-size: 11px;" onclick="App.navegar('estabelecimentos')">Trocar ▾</button>
+        </div>
       </div>
 
       <button class="home-btn-clean" onclick="App.limparBancoESincronizar()">
@@ -1309,6 +1633,7 @@ const App = (() => {
     const podeInv = temPermissaoInventario();
     const podeTransf = temPermissaoTransferencia();
     const podeReq = temPermissaoRequisicoes();
+    const podeRec = temPermissaoRecebimentoFisico();
 
     container.innerHTML = `
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
@@ -1384,10 +1709,24 @@ const App = (() => {
             <div class="home-card-desc" style="color: #ef4444; font-weight: 700;">Bloqueado</div>
           </button>
         `}
+
+        ${podeRec ? `
+          <button type="button" class="home-service-card" onclick="App.navegar('recebimento_fisico', { reset: true })">
+            <div class="home-card-icon-wrap icon-wrap-blue" style="background:#e0f2fe; color:#0369a1;">📥</div>
+            <div class="home-card-title" style="color: #0369a1;">Recebimento Físico</div>
+            <div class="home-card-desc">Conferência de NF e rateio de lotes (RE1001)</div>
+          </button>
+        ` : `
+          <button type="button" class="home-service-card" style="opacity: 0.55; cursor: not-allowed; border-color: #cbd5e1; background: #f8fafc;" onclick="App.bloquearAcesso('Recebimento Físico', 'permEstoqReqRec')">
+            <div class="home-card-icon-wrap" style="background:#f1f5f9; color:#94a3b8;">🔒</div>
+            <div class="home-card-title" style="color: #64748b;">Recebimento Físico</div>
+            <div class="home-card-desc" style="color: #ef4444; font-weight: 700;">Bloqueado</div>
+          </button>
+        `}
       </div>
 
       <div class="card" style="margin-top: 16px; background: #f8fafc; border: 1px dashed #cbd5e1; text-align: center; padding: 12px; font-size: 11.5px; color: #64748b;">
-        📦 Rotinas homologadas no TOTVS Datasul: CE0712, CE0206, CD1409 e CD1410.
+        📦 Rotinas homologadas no TOTVS Datasul: CE0712, CE0206, CD1409, CD1410 e RE1001.
       </div>
     `;
   }
@@ -1500,37 +1839,20 @@ const App = (() => {
 
         if (mudouEmpresa && isOnline()) {
           try {
-            const resP = await pasoeFetch('/fcGetParamUsuario', {
-              method: 'PUT',
-              companyId: empEst,
-              body: JSON.stringify({
-                usuario: state.session.codUsuario,
-                payload: [{ usuario: state.session.codUsuario }]
-              })
-            });
-            if (resP.ok) {
-              const dP = await resP.json();
-              const arr = extrairLista(dP);
-              if (arr.length > 0 && Number(arr[0].situacao) !== 0) {
-                const empresasPrev = state.session.paramUsuario?.empresas;
-                const novoParam = {
-                  ...arr[0],
-                  empresas: (Array.isArray(arr[0].empresas) && arr[0].empresas.length > 0)
-                    ? arr[0].empresas
-                    : empresasPrev
-                };
-                state.session.paramUsuario = novoParam;
-                state.session.empresasPermitidas = extrairEmpresasPermitidas(novoParam);
-                await DB.bulkPut('fmsc_usuar_mestre', [novoParam], empEst);
-                if (!novoParam.permEstoque || !novoParam.permEstoqReqInv) {
-                  alert(`Atenção: Usuário '${state.session.codUsuario}' não possui permissão de Inventário na empresa ${empEst}.`);
-                }
+            const { item: novoParamRaw } = await consultarParamUsuarioOnline(state.session.codUsuario, empEst, state.session.authHeader);
+            if (novoParamRaw && Number(novoParamRaw.situacao) !== 0) {
+              const novoParam = await atualizarParamUsuarioSessao(novoParamRaw, empEst);
+              if (!isPermTrue(novoParam?.permEstoque) || !isPermTrue(novoParam?.permEstoqReqInv)) {
+                alert(`Atenção: Usuário '${state.session.codUsuario}' não possui permissão de Inventário na empresa ${empEst}.`);
               }
             }
           } catch (e) {}
         }
 
         atualizarBarraStatus();
+        if (window.PushManager && typeof window.PushManager.registrarSessao === 'function') {
+          window.PushManager.registrarSessao(state.session).catch(() => {});
+        }
         const fichasEmp = await DB.getAllByEmpresa('fichas_inventario', empEst);
         if (mudouEmpresa && fichasEmp.length === 0 && isOnline()) {
           abrirModalCargaInicial(`Sincronizando dados da Empresa ${empEst}...`);
@@ -7557,6 +7879,7 @@ const App = (() => {
   // 1. TELA MENU DE PRODUÇÃO
   function renderTelaProducaoMenu() {
     const podeRep = temPermissaoReporteOrdem();
+    const podeEst = temPermissaoEstornoOrdem();
     const codEstabel = state.session.codEstabel || '101';
     const codEmpresa = state.session.codEmpresa || '001';
 
@@ -7573,7 +7896,7 @@ const App = (() => {
       <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px; margin-bottom: 16px;">
         <div style="font-size: 12.5px; color: #b45309; font-weight: 700; margin-bottom: 4px;">Chão de Fábrica & Apontamentos</div>
         <div style="font-size: 11.5px; color: #92400e;">
-          Realize o reporte de produção de ordens (CP0311), entrada de produtos acabados, controle de lotes e baixa automática de matérias-primas com suporte offline.
+          Realize o reporte ou estorno de ordens de produção (CP0311 / CPAPI011), entrada de acabados e baixa de matérias-primas com suporte offline.
         </div>
       </div>
 
@@ -7597,6 +7920,31 @@ const App = (() => {
               <div class="home-card-icon-wrap" style="background:#f1f5f9; color:#94a3b8; font-size: 24px; width: 44px; height: 44px; display:flex; align-items:center; justify-content:center;">🔒</div>
               <div style="text-align: left; flex: 1;">
                 <div class="home-card-title" style="font-size: 14px; color: #64748b; font-weight: 800;">1. Reportar Produção (CP0311)</div>
+                <div class="home-card-desc" style="color: #ef4444; font-weight: 700; font-size: 11.5px; margin-top: 2px;">Bloqueado</div>
+              </div>
+            </div>
+          </button>
+        `}
+
+        ${podeEst ? `
+          <button type="button" class="home-service-card is-active" onclick="App.navegar('producao_estorno', { reset: true })" style="padding: 16px; border-left: 4px solid #dc2626;">
+            <div style="display: flex; align-items: center; gap: 14px;">
+              <div class="home-card-icon-wrap" style="font-size: 24px; width: 44px; height: 44px; display:flex; align-items:center; justify-content:center; background:#fee2e2; color:#dc2626;">↩️</div>
+              <div style="text-align: left; flex: 1;">
+                <div class="home-card-title" style="font-size: 14px; color: #b91c1c; font-weight: 800;">2. Estorno de Ordem de Produção</div>
+                <div class="home-card-desc" style="font-size: 11.5px; color: #64748b; margin-top: 2px;">
+                  Consultar reportes realizados por ordem de produção e efetuar estorno de movimentos
+                </div>
+              </div>
+              <div style="color: #dc2626; font-weight: 800; font-size: 18px;">➔</div>
+            </div>
+          </button>
+        ` : `
+          <button type="button" class="home-service-card" style="padding: 16px; opacity: 0.55; cursor: not-allowed; border-color: #cbd5e1; background: #f8fafc;" onclick="App.bloquearAcesso('Estorno de Ordem de Produção', 'permEstOrdProd')">
+            <div style="display: flex; align-items: center; gap: 14px;">
+              <div class="home-card-icon-wrap" style="background:#f1f5f9; color:#94a3b8; font-size: 24px; width: 44px; height: 44px; display:flex; align-items:center; justify-content:center;">🔒</div>
+              <div style="text-align: left; flex: 1;">
+                <div class="home-card-title" style="font-size: 14px; color: #64748b; font-weight: 800;">2. Estorno de Ordem de Produção</div>
                 <div class="home-card-desc" style="color: #ef4444; font-weight: 700; font-size: 11.5px; margin-top: 2px;">Bloqueado</div>
               </div>
             </div>
@@ -8585,6 +8933,19 @@ const App = (() => {
             const p = (Array.isArray(op.payload?.payload) && op.payload.payload.length > 0)
               ? op.payload.payload[0]
               : (op.payload || {});
+            if (op.tipo === 'MLA_APROV_REPROV') {
+              return `MLA Trans: <strong>#${escapeHtml(String(p.nrTrans || '-'))}</strong> • Chave: <strong>${escapeHtml(p.chaveDoc || '-')}</strong> • Ação: <strong>${p.tipoTrans === 1 ? 'Aprovar' : 'Reprovar'}</strong>`;
+            }
+            if (op.tipo === 'PEDVENDA_AVAL_CRED') {
+              return `Pedido: <strong>${escapeHtml(p.nrPedCli || '-')}</strong> (${escapeHtml(p.nomeAbrev || '-')}) • Ação: <strong>${p.tpOper === 1 ? 'Aprovar Crédito' : 'Reprovar Crédito'}</strong>`;
+            }
+            if (op.tipo === 'ESTORNO_ORDEM_PROD') {
+              return `Estorno OP: <strong>#${escapeHtml(String(p.nrOrdProdu || '-'))}</strong> • Reporte: <strong>#${escapeHtml(String(p.nrReporte || '-'))}</strong> • Data: <strong>${escapeHtml(p.dtReporte || '-')}</strong>`;
+            }
+            if (op.tipo === 'RECEBIMENTO_FISICO_QTD' || op.tipo === 'RECEBIMENTO_FISICO_RATLOTE') {
+              const qtdRec = p.quantConf ?? p.quantidade ?? '-';
+              return `NF: <strong>${escapeHtml(String(p.nroDocto || '-'))}/${escapeHtml(String(p.serieDocto || '-'))}</strong> • Seq: <strong>${escapeHtml(String(p.sequencia || '-'))}</strong> • Qtd: <strong>${qtdRec}</strong>`;
+            }
             const itCod = p.itCodigo || p.item || '-';
             const depCod = p.codDepos || p.deposito || '-';
             const qtd = p.qtReporte ?? p.qtAAtender ?? p.qtADevolver ?? p.qtApurada ?? p.quantidade ?? '-';
@@ -9110,7 +9471,10 @@ const App = (() => {
         if (stEl) stEl.textContent = msg;
         if (detEl) detEl.textContent = det || '';
       },
-      onComplete: (res) => {
+      onComplete: async (res) => {
+        if (res?.paramUsuario) {
+          await atualizarParamUsuarioSessao(res.paramUsuario, res.codEmpresa);
+        }
         if (spinner) spinner.style.display = 'none';
         const erros = Array.isArray(res?.erros) ? res.erros : [];
         if (erros.length > 0) {
@@ -9595,6 +9959,7 @@ const App = (() => {
     abrirModalCargaInicial,
     fecharModalCargaInicial,
     limparBancoESincronizar,
+    recarregarPermissoesUsuario,
     abrirModalContingencia,
     fecharModalContingencia,
     mudarFormatoContingencia,
@@ -9644,6 +10009,14 @@ const App = (() => {
     executarDevolucaoRequisicao,
     temPermissaoProducao,
     temPermissaoReporteOrdem,
+    temPermissaoEstornoOrdem,
+    temPermissaoRecebimentoFisico,
+    temPermissaoCompras,
+    temPermissaoComprasMLA,
+    temPermissaoCredito,
+    temPermissaoPedidosVenda,
+    temPermissaoPedidosVendaAvalCred,
+    avisoModuloEmImplantacao,
     renderTelaProducaoMenu,
     renderTelaReporteOrdem,
     buscarOrdensProducao,

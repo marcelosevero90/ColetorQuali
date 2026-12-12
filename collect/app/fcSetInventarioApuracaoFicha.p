@@ -73,8 +73,8 @@ PROCEDURE pi-find:
     DO iContPayload = 1 TO aJsonPayloadArray:LENGTH ON ERROR UNDO, LEAVE:
         oJsonPayloadObject = aJsonPayloadArray:GetJsonObject(iContPayload).
                    
-        ASSIGN cDtSaldo     = oJsonPayloadObject:GetCharacter("dtSaldo") NO-ERROR
-               c-dtSaldoRaw = (IF cDtSaldo = ? THEN "" ELSE cDtSaldo).
+        ASSIGN cDtSaldo     = oJsonPayloadObject:GetCharacter("dtSaldo") 
+               c-dtSaldoRaw = (IF cDtSaldo = ? THEN "" ELSE cDtSaldo) NO-ERROR.
         IF cDtSaldo <> "" AND cDtSaldo <> ? THEN DO:
             ASSIGN cDtSaldo = SUBSTRING(TRIM(cDtSaldo), 1, 10).
             IF INDEX(cDtSaldo, "-") > 0 THEN

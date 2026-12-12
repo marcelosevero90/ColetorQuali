@@ -198,7 +198,7 @@
                   <input type="text" id="alias-input-emp-padrao" class="form-input" placeholder="001">
                 </div>
               </div>
-              <div style="display: grid; grid-template-columns: 1.1fr 1.1fr 1.6fr 1fr auto; gap: 10px; align-items: end;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr 1.4fr 0.9fr auto; gap: 10px; align-items: end;">
                 <div>
                   <label class="form-label" for="alias-input-user-integ">Usuário Técnico</label>
                   <input type="text" id="alias-input-user-integ" class="form-input" placeholder="Opcional">
@@ -206,6 +206,10 @@
                 <div>
                   <label class="form-label" for="alias-input-pass-integ">Senha Técnica</label>
                   <input type="password" id="alias-input-pass-integ" class="form-input" placeholder="Opcional">
+                </div>
+                <div style="display: none;">
+                  <label class="form-label" for="alias-input-push-secret">Chave Push (RPW)</label>
+                  <input type="text" id="alias-input-push-secret" class="form-input" placeholder="Ex: quali-push-2026">
                 </div>
                 <div>
                   <label class="form-label" for="alias-input-desc">Descrição</label>
@@ -240,6 +244,60 @@
                 </thead>
                 <tbody id="alias-grid-body"></tbody>
               </table>
+            </div>
+
+            <!-- BLOCO DE MONITORAMENTO E TESTE PUSH (FCM MULTI-TENANT) -->
+            <div id="push-admin-section" style="display: none; background: #f8fafc; padding: 14px; border-radius: 8px; border: 1px solid #cbd5e1; margin-top: 16px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
+                <div>
+                  <div style="font-size: 13px; font-weight: 800; color: #0f172a;">🔔 Notificações Push (FCM) — Dispositivos &amp; Teste Multi-Cliente</div>
+                  <div id="push-status-resumo" style="font-size: 11.5px; color: #475569; margin-top: 2px;">Consultando status FCM...</div>
+                </div>
+                <button class="btn btn-secondary" style="width: auto; padding: 6px 12px; font-size: 12px;" onclick="Datasul.carregarStatusPush()">🔄 Atualizar Dispositivos</button>
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1.6fr auto; gap: 8px; align-items: end; margin-bottom: 10px;">
+                <div>
+                  <label class="form-label" for="push-test-alias">ALIAS Destino *</label>
+                  <input type="text" id="push-test-alias" class="form-input" placeholder="ex: teste" value="teste">
+                </div>
+                <div>
+                  <label class="form-label" for="push-test-usuar">Usuário Datasul *</label>
+                  <input type="text" id="push-test-usuar" class="form-input" placeholder="ex: matheus.st">
+                </div>
+                <div>
+                  <label class="form-label" for="push-test-modulo">Módulo *</label>
+                  <select id="push-test-modulo" class="form-input" style="background:#fff; font-weight:700;">
+                    <option value="MLA" selected>🛒 MLA (Compras)</option>
+                    <option value="CREDITO">💳 Avaliação de Crédito</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="form-label" for="push-test-msg">Mensagem (Opcional)</label>
+                  <input type="text" id="push-test-msg" class="form-input" placeholder="Ex: Nova aprovação #394892 pendente">
+                </div>
+                <div>
+                  <button class="btn btn-primary" style="width: auto; padding: 10px 14px; font-weight: 700;" onclick="Datasul.enviarPushTeste()">📲 Enviar Push de Teste</button>
+                </div>
+              </div>
+
+              <div class="totvs-grid-table-container table-wrapper" style="max-height: 210px;" tabindex="0" role="region" aria-label="Dispositivos Push Registrados">
+                <table class="totvs-table">
+                  <thead>
+                    <tr>
+                      <th>ALIAS</th>
+                      <th>Usuário</th>
+                      <th>Emp / Fil</th>
+                      <th>Plataforma</th>
+                      <th>Token FCM</th>
+                      <th>Atualizado em</th>
+                    </tr>
+                  </thead>
+                  <tbody id="push-devices-body">
+                    <tr><td colspan="6" style="text-align:center; color:#64748b;">Nenhum dispositivo registrado ainda.</td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -403,8 +461,8 @@
 
   </main>
 
-  <script src="gateway.js?v=3.3"></script>
-  <script src="datasul.js?v=3.3"></script>
+  <script src="gateway.js?v=3.14"></script>
+  <script src="datasul.js?v=3.14"></script>
   <script>
     // Inicialização da página de Administração
     window.addEventListener('DOMContentLoaded', () => {

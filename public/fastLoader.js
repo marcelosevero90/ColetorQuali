@@ -157,6 +157,7 @@ const FastLoader = (() => {
       };
 
       const errosCarga = [];
+      let paramUsuarioAtualizado = null;
 
       // 1. Estabelecimentos (Global multi-empresa)
       progress(8, 'Sincronizando estabelecimentos (global)...');
@@ -188,6 +189,9 @@ const FastLoader = (() => {
           const usrs = extrairLista(resUsr);
           if (usrs.length > 0) {
             await DB.bulkPut('fmsc_usuar_mestre', usrs, emp);
+            if (Number(usrs[0].situacao) !== 0) {
+              paramUsuarioAtualizado = usrs[0];
+            }
           }
         } catch (e) {
           console.warn('Aviso fcGetParamUsuario:', e.message);
@@ -385,6 +389,7 @@ const FastLoader = (() => {
         onComplete({
           codEmpresa: emp,
           totalItens: totalItensBaixados,
+          paramUsuario: paramUsuarioAtualizado,
           erros: errosCarga
         });
       }

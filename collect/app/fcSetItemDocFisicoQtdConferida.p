@@ -32,6 +32,10 @@ PROCEDURE pi-find:
     // Criacao do Retorno 
     DEFINE VAR oJsonArray   AS JsonArray  NO-UNDO.
     DEFINE VAR oJsonOutput  AS JsonObject NO-UNDO.
+    DEFINE VAR l-erro-tx    AS LOGICAL    NO-UNDO.
+    DEFINE VAR c-erro-tx    AS CHARACTER  NO-UNDO.
+
+    DEFINE BUFFER bf-it-chk FOR it-doc-fisico.
                                     
     
     /*bloco:
@@ -181,72 +185,119 @@ PROCEDURE pi-find:
             end.
         end.
         
-        FIND CURRENT it-doc-fisico EXCLUSIVE-LOCK NO-ERROR.
+        ASSIGN l-erro-tx = NO
+               c-erro-tx = "".
 
-        ASSIGN de-qtd-aux = if  it-doc-fisico.quant-conf <> 0 then 
-                                it-doc-fisico.quant-conf 
-                            else 
-                                it-doc-fisico.quantidade.
-
-        assign it-doc-fisico.quant-conf = d-qt-conf.
-        
-        //se for somente um dep¢sito, atualiza automaticamente a quantidade
-        IF i-cont-rat-lote = 1 THEN DO:                       
-            FOR FIRST rat-lote EXCLUSIVE-LOCK
-                WHERE rat-lote.nro-docto    = it-doc-fisico.nro-docto
-                  AND rat-lote.serie-docto  = it-doc-fisico.serie-docto
-                  AND rat-lote.cod-emitente = it-doc-fisico.cod-emitente
-                  AND rat-lote.nat-operacao = ""
-                  AND rat-lote.sequencia    = it-doc-fisico.sequencia
-                  AND rat-lote.tipo-nota    = it-doc-fisico.tipo-nota
-                  AND rat-lote.int-2        <> 3:
-            
-                ASSIGN rat-lote.quantidade = d-qt-conf.
+        tx-bloco:
+        DO TRANSACTION ON ERROR UNDO, LEAVE:
+            FIND CURRENT it-doc-fisico EXCLUSIVE-LOCK NO-WAIT NO-ERROR.
+            IF LOCKED it-doc-fisico THEN DO:
+                ASSIGN l-erro-tx = YES
+                       c-erro-tx = "Item da NF esta bloqueado por outro usuario (ex.: aberto no RE2001). Libere o registro e tente novamente!".
+                UNDO, LEAVE.
             END.
-            RELEASE rat-lote NO-ERROR.
+            IF NOT AVAIL it-doc-fisico THEN DO:
+                ASSIGN l-erro-tx = YES
+                       c-erro-tx = "Item Doc Fisico nao disponivel para atualizacao!".
+                UNDO, LEAVE.
+            END.
+
+            ASSIGN de-qtd-aux = if it-doc-fisico.quant-conf <> 0 then
+                                    it-doc-fisico.quant-conf
+                                else
+                                    it-doc-fisico.quantidade.
+
+            ASSIGN it-doc-fisico.quant-conf = d-qt-conf.
+
+            //se for somente um deposito, atualiza automaticamente a quantidade
+            IF i-cont-rat-lote = 1 THEN DO:
+                FIND FIRST rat-lote
+                    WHERE rat-lote.nro-docto    = it-doc-fisico.nro-docto
+                      AND rat-lote.serie-docto  = it-doc-fisico.serie-docto
+                      AND rat-lote.cod-emitente = it-doc-fisico.cod-emitente
+                      AND rat-lote.nat-operacao = ""
+                      AND rat-lote.sequencia    = it-doc-fisico.sequencia
+                      AND rat-lote.tipo-nota    = it-doc-fisico.tipo-nota
+                      AND rat-lote.int-2        <> 3
+                    EXCLUSIVE-LOCK NO-WAIT NO-ERROR.
+                IF LOCKED rat-lote THEN DO:
+                    ASSIGN l-erro-tx = YES
+                           c-erro-tx = "Rateio de lote/deposito bloqueado por outro usuario!".
+                    UNDO, LEAVE.
+                END.
+                IF AVAIL rat-lote THEN
+                    ASSIGN rat-lote.quantidade = d-qt-conf.
+                RELEASE rat-lote NO-ERROR.
+            END.
+
+            IF it-doc-fisico.numero-ordem <> 0 THEN DO:
+                FIND prazo-compra
+                    WHERE prazo-compra.numero-ordem = it-doc-fisico.numero-ordem
+                      AND prazo-compra.parcela      = it-doc-fisico.parcela
+                    NO-LOCK NO-ERROR.
+                IF AVAIL prazo-compra THEN DO:
+                    RUN pi-aloca-ordem-cc ( NO, de-qtd-aux, ROWID(prazo-compra) ).
+                    RUN pi-aloca-ordem-cc ( YES, it-doc-fisico.quant-conf, ROWID(prazo-compra) ).
+                END.
+            END.
+
+            /* Alocacao do Saldo em Poder de Terceiros */
+            IF  it-doc-fisico.tipo-nota = 7             /* Fat Consig */
+            OR  it-doc-fisico.tipo-nota = 8 THEN DO:    /* Dev Consig */
+                FIND saldo-terc
+                    WHERE saldo-terc.cod-emitente = it-doc-fisico.cod-emitente
+                      AND saldo-terc.serie-docto  = it-doc-fisico.serie-comp
+                      AND saldo-terc.nro-docto    = it-doc-fisico.nro-comp
+                      AND saldo-terc.nat-operacao = it-doc-fisico.nat-comp
+                      AND saldo-terc.it-codigo    = it-doc-fisico.it-codigo
+                      AND saldo-terc.cod-refer    = it-doc-fisico.cod-refer
+                      AND saldo-terc.sequencia    = it-doc-fisico.seq-comp
+                    EXCLUSIVE-LOCK NO-WAIT NO-ERROR.
+                IF LOCKED saldo-terc THEN DO:
+                    ASSIGN l-erro-tx = YES
+                           c-erro-tx = "Saldo em poder de terceiros bloqueado por outro usuario!".
+                    UNDO, LEAVE.
+                END.
+                IF AVAIL saldo-terc THEN
+                    ASSIGN saldo-terc.dec-1 = saldo-terc.dec-1 - de-qtd-aux + it-doc-fisico.quant-conf
+                           saldo-terc.dec-1 = IF saldo-terc.dec-1 < 0 THEN 0
+                                              ELSE saldo-terc.dec-1.
+                RELEASE saldo-terc NO-ERROR.
+            END.
+
+            RELEASE it-doc-fisico NO-ERROR.
         END.
-        
-        
-        FIND CURRENT it-doc-fisico NO-LOCK NO-ERROR.
-        
-        if  it-doc-fisico.numero-ordem <> 0 then do:
-            find prazo-compra 
-                where prazo-compra.numero-ordem = it-doc-fisico.numero-ordem
-                  and prazo-compra.parcela      = it-doc-fisico.parcela
-                no-lock no-error.
-            if  avail prazo-compra then do:
-                run pi-aloca-ordem-cc ( no, de-qtd-aux, rowid(prazo-compra) ).
 
-                run pi-aloca-ordem-cc ( yes, it-doc-fisico.quant-conf, rowid(prazo-compra) ).
-            end.                
-        end.         
-        
-        /* Alocacao do Saldo em Poder de Terceiros */
-        if  it-doc-fisico.tipo-nota = 7             /* Fat Consig */
-        or  it-doc-fisico.tipo-nota = 8 then do:    /* Dev Consig */
+        IF l-erro-tx THEN DO:
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   c-erro-tx).
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           c-erro-tx).
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
 
-            find saldo-terc 
-                where saldo-terc.cod-emitente = it-doc-fisico.cod-emitente 
-                  and saldo-terc.serie-docto  = it-doc-fisico.serie-comp 
-                  and saldo-terc.nro-docto    = it-doc-fisico.nro-comp
-                  and saldo-terc.nat-operacao = it-doc-fisico.nat-comp 
-                  and saldo-terc.it-codigo    = it-doc-fisico.it-codigo
-                  and saldo-terc.cod-refer    = it-doc-fisico.cod-refer 
-                  and saldo-terc.sequencia    = it-doc-fisico.seq-comp 
-                exclusive-lock no-error.
+        FIND FIRST bf-it-chk NO-LOCK
+            WHERE bf-it-chk.serie-docto  = c-serie-docto
+              AND bf-it-chk.nro-docto    = c-nro-docto
+              AND bf-it-chk.cod-emitente = i-cod-emit
+              AND bf-it-chk.tipo-nota    = i-tp-nota
+              AND bf-it-chk.sequencia    = i-sequencia
+              NO-ERROR.
+        IF NOT AVAIL bf-it-chk OR bf-it-chk.quant-conf <> d-qt-conf THEN DO:
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   'Falha ao confirmar gravacao da quantidade conferida no banco de dados!').
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           'Falha ao confirmar gravacao da quantidade conferida no banco de dados!').
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
 
-            if  avail saldo-terc THEN
-                assign saldo-terc.dec-1 = saldo-terc.dec-1 - de-qtd-aux + it-doc-fisico.quant-conf
-                       saldo-terc.dec-1 = if  saldo-terc.dec-1 < 0 then 0 
-                                          else saldo-terc.dec-1.
-        end. 
-
-        RELEASE saldo-terc NO-ERROR.
-        
         jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   'Processo realizado com sucesso!').
         jsonOutput:ADD('code',              '0').
         jsonOutput:ADD('message',           'Quantidade atualizada com sucesso no Datasul!').
+        jsonOutput:ADD('quantConf',         bf-it-chk.quant-conf).
         jsonOutput:ADD('type',              'OK').   
         
         RETURN "OK".        

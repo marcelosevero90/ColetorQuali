@@ -47,8 +47,18 @@ PROCEDURE pi-find:
     define var de-qtd-aux           AS DEC          NO-UNDO. 
 
     // Criacao do Retorno 
-    DEFINE VAR oJsonArray   AS JsonArray  NO-UNDO.
-    DEFINE VAR oJsonOutput  AS JsonObject NO-UNDO.
+    DEFINE VAR oJsonArray      AS JsonArray  NO-UNDO.
+    DEFINE VAR oJsonOutput     AS JsonObject NO-UNDO.
+    DEFINE VAR l-erro-tx       AS LOGICAL    NO-UNDO.
+    DEFINE VAR c-erro-tx       AS CHARACTER  NO-UNDO.
+    DEFINE VAR de-qtd-esperada AS DECIMAL    NO-UNDO.
+    DEFINE VAR c-nro-docto     AS CHARACTER  NO-UNDO.
+    DEFINE VAR c-serie-docto   AS CHARACTER  NO-UNDO.
+    DEFINE VAR i-cod-emit      AS INTEGER    NO-UNDO.
+    DEFINE VAR i-tp-nota       AS INTEGER    NO-UNDO.
+    DEFINE VAR i-sequencia     AS INTEGER    NO-UNDO.
+
+    DEFINE BUFFER bf-it-chk FOR it-doc-fisico.
                                     
     
     /*bloco:
@@ -81,17 +91,22 @@ PROCEDURE pi-find:
                    tt-rat-lote-integra.tipoNota          = oJsonPayloadObject:GetInteger("tipoNota")
                    tt-rat-lote-integra.sequencia         = oJsonPayloadObject:GetInteger("sequencia")
                    tt-rat-lote-integra.codDepos          = oJsonPayloadObject:GetCharacter("codDepos")
-                   tt-rat-lote-integra.lote              = oJsonPayloadObject:GetCharacter("lote")
-                   tt-rat-lote-integra.dtValiLote        = oJsonPayloadObject:GetDate("dtValiLote")
-                   tt-rat-lote-integra.codLocaliz        = oJsonPayloadObject:GetCharacter("codLocaliz")
+                   tt-rat-lote-integra.lote              = IF oJsonPayloadObject:Has("lote") AND NOT oJsonPayloadObject:IsNull("lote") THEN oJsonPayloadObject:GetCharacter("lote") ELSE ""
+                   tt-rat-lote-integra.codLocaliz        = IF oJsonPayloadObject:Has("codLocaliz") AND NOT oJsonPayloadObject:IsNull("codLocaliz") THEN oJsonPayloadObject:GetCharacter("codLocaliz") ELSE ""
+                   tt-rat-lote-integra.codRefer          = IF oJsonPayloadObject:Has("codRefer") AND NOT oJsonPayloadObject:IsNull("codRefer") THEN oJsonPayloadObject:GetCharacter("codRefer") ELSE ""
                    tt-rat-lote-integra.quantidade        = oJsonPayloadObject:GetDecimal("quantidade")
-                   tt-rat-lote-integra.quantConf         = oJsonPayloadObject:GetDecimal("quantConf").                   
+                   tt-rat-lote-integra.quantConf         = IF oJsonPayloadObject:Has("quantConf") AND NOT oJsonPayloadObject:IsNull("quantConf") THEN oJsonPayloadObject:GetDecimal("quantConf") ELSE 0
+                   tt-rat-lote-integra.dtValiLote        = ?.
+
+            IF oJsonPayloadObject:Has("dtValiLote") AND NOT oJsonPayloadObject:IsNull("dtValiLote") THEN
+                ASSIGN tt-rat-lote-integra.dtValiLote = oJsonPayloadObject:GetDate("dtValiLote") NO-ERROR.
         END.
         
         /*jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   'teste').
         jsonOutput:ADD('code',              '0').
         jsonOutput:ADD('message',           c-aux).
+        jsonOutput:ADD('quantConf',         IF AVAIL bf-it-chk THEN bf-it-chk.quant-conf ELSE de-qtd-esperada).
         jsonOutput:ADD('type',              'OK').           */
         
         
@@ -184,10 +199,52 @@ PROCEDURE pi-find:
             RETURN "OK".             
         END.
         
-        DO ON ERROR UNDO, RETURN 'NOK'
-           ON STOP  UNDO, RETURN 'NOK'.        
-        
-              
+        ASSIGN l-erro-tx       = NO
+               c-erro-tx       = ""
+               de-qtd-esperada = 0
+               c-nro-docto     = ""
+               c-serie-docto   = ""
+               i-cod-emit      = 0
+               i-tp-nota       = 0
+               i-sequencia     = 0.
+
+        FIND FIRST tt-rat-lote-integra NO-ERROR.
+        IF NOT AVAIL tt-rat-lote-integra THEN DO:
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   'Nenhum registro de rateio informado para atualizacao!').
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           'Nenhum registro de rateio informado para atualizacao!').
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
+
+        ASSIGN c-nro-docto   = tt-rat-lote-integra.nroDocto
+               c-serie-docto = tt-rat-lote-integra.serieDocto
+               i-cod-emit    = tt-rat-lote-integra.codEmitente
+               i-tp-nota     = tt-rat-lote-integra.tipoNota
+               i-sequencia   = tt-rat-lote-integra.sequencia.
+
+        tx-bloco:
+        DO TRANSACTION ON ERROR UNDO, LEAVE:
+
+            FIND FIRST it-doc-fisico
+                WHERE it-doc-fisico.serie-docto    = c-serie-docto
+                  AND it-doc-fisico.nro-docto      = c-nro-docto
+                  AND it-doc-fisico.cod-emitente   = i-cod-emit
+                  AND it-doc-fisico.tipo-nota      = i-tp-nota
+                  AND it-doc-fisico.sequencia      = i-sequencia
+                EXCLUSIVE-LOCK NO-WAIT NO-ERROR.
+            IF LOCKED it-doc-fisico THEN DO:
+                ASSIGN l-erro-tx = YES
+                       c-erro-tx = "Item da NF esta bloqueado por outro usuario (ex.: aberto no RE2001). Libere o registro e tente novamente!".
+                UNDO, LEAVE.
+            END.
+            IF NOT AVAIL it-doc-fisico THEN DO:
+                ASSIGN l-erro-tx = YES
+                       c-erro-tx = "Item Doc Fisico nao encontrado para atualizacao!".
+                UNDO, LEAVE.
+            END.
+
             FOR EACH rat-lote EXCLUSIVE-LOCK
                 WHERE rat-lote.nro-docto    = it-doc-fisico.nro-docto
                   AND rat-lote.serie-docto  = it-doc-fisico.serie-docto
@@ -195,95 +252,110 @@ PROCEDURE pi-find:
                   AND rat-lote.nat-operacao = ""
                   AND rat-lote.sequencia    = it-doc-fisico.sequencia
                   AND rat-lote.tipo-nota    = it-doc-fisico.tipo-nota
-                  AND rat-lote.int-2        <> 3:            
-                DELETE rat-lote.                                    
-            END.         
+                  AND rat-lote.int-2        <> 3:
+                DELETE rat-lote.
+            END.
+            RELEASE rat-lote NO-ERROR.
 
             ASSIGN de-qtd-rat-lote = 0.
-            FOR EACH tt-rat-lote-integra:                
-            
+            FOR EACH tt-rat-lote-integra:
                 CREATE rat-lote.
                 ASSIGN rat-lote.nro-docto    = tt-rat-lote-integra.nroDocto
                        rat-lote.serie-docto  = tt-rat-lote-integra.serieDocto
                        rat-lote.cod-emitente = tt-rat-lote-integra.codEmitente
                        rat-lote.nat-operacao = ""
                        rat-lote.sequencia    = tt-rat-lote-integra.sequencia
-                       rat-lote.tipo-nota    = tt-rat-lote-integra.tipoNota                
+                       rat-lote.tipo-nota    = tt-rat-lote-integra.tipoNota
                        rat-lote.cod-depos    = tt-rat-lote-integra.codDepos
                        rat-lote.cod-localiz  = tt-rat-lote-integra.codLocaliz
-                       rat-lote.lote         = tt-rat-lote-integra.lote   
+                       rat-lote.lote         = tt-rat-lote-integra.lote
                        rat-lote.dt-vali-lote = tt-rat-lote-integra.dtValiLote
                        rat-lote.cod-refer    = tt-rat-lote-integra.codRefer
-                       rat-lote.quantidade   = round(tt-rat-lote-integra.quantidade,4).                       
-                        
-                ASSIGN de-qtd-rat-lote = de-qtd-rat-lote + rat-lote.quantidade.            
+                       rat-lote.quantidade   = ROUND(tt-rat-lote-integra.quantidade, 4).
+
+                ASSIGN de-qtd-rat-lote = de-qtd-rat-lote + rat-lote.quantidade.
             END.
-            
-            FOR FIRST tt-rat-lote-integra:
-            
-                ASSIGN de-qtd-aux = 0.
-                FIND FIRST it-doc-fisico EXCLUSIVE-LOCK
-                    WHERE it-doc-fisico.serie-docto    = tt-rat-lote-integra.serieDocto
-                      AND it-doc-fisico.nro-docto      = tt-rat-lote-integra.nroDocto
-                      AND it-doc-fisico.cod-emitente   = tt-rat-lote-integra.codEmitente
-                      AND it-doc-fisico.tipo-nota      = tt-rat-lote-integra.tipoNota 
-                      AND it-doc-fisico.sequencia      = tt-rat-lote-integra.sequencia               
-                      NO-ERROR.
-                IF AVAIL it-doc-fisico THEN DO: 
-                                    
-                    ASSIGN de-qtd-aux = if  it-doc-fisico.quant-conf <> 0 then 
-                                            it-doc-fisico.quant-conf 
-                                        else 
-                                            it-doc-fisico.quantidade.
+            RELEASE rat-lote NO-ERROR.
 
-                    assign it-doc-fisico.quant-conf = ROUND(de-qtd-rat-lote,4). //tt-rat-lote-integra.quantConf.   
-                    
-                    if  it-doc-fisico.numero-ordem <> 0 then do:
-                        find prazo-compra 
-                            where prazo-compra.numero-ordem = it-doc-fisico.numero-ordem
-                              and prazo-compra.parcela      = it-doc-fisico.parcela
-                            no-lock no-error.
-                        if  avail prazo-compra then do:
-                            run pi-aloca-ordem-cc ( no, de-qtd-aux, rowid(prazo-compra) ).
+            ASSIGN de-qtd-aux = if it-doc-fisico.quant-conf <> 0 then
+                                    it-doc-fisico.quant-conf
+                                else
+                                    it-doc-fisico.quantidade.
 
-                            run pi-aloca-ordem-cc ( yes, it-doc-fisico.quant-conf, rowid(prazo-compra) ).
-                        end.                
-                    end.                      
-                
-                    /* Alocacao do Saldo em Poder de Terceiros */
-                    if  it-doc-fisico.tipo-nota = 7             /* Fat Consig */
-                    or  it-doc-fisico.tipo-nota = 8 then do:    /* Dev Consig */
+            ASSIGN de-qtd-esperada          = ROUND(de-qtd-rat-lote, 4)
+                   it-doc-fisico.quant-conf = de-qtd-esperada.
 
-                        find saldo-terc 
-                            where saldo-terc.cod-emitente = it-doc-fisico.cod-emitente 
-                              and saldo-terc.serie-docto  = it-doc-fisico.serie-comp 
-                              and saldo-terc.nro-docto    = it-doc-fisico.nro-comp
-                              and saldo-terc.nat-operacao = it-doc-fisico.nat-comp 
-                              and saldo-terc.it-codigo    = it-doc-fisico.it-codigo
-                              and saldo-terc.cod-refer    = it-doc-fisico.cod-refer 
-                              and saldo-terc.sequencia    = it-doc-fisico.seq-comp 
-                            exclusive-lock no-error.
+            IF it-doc-fisico.numero-ordem <> 0 THEN DO:
+                FIND prazo-compra
+                    WHERE prazo-compra.numero-ordem = it-doc-fisico.numero-ordem
+                      AND prazo-compra.parcela      = it-doc-fisico.parcela
+                    NO-LOCK NO-ERROR.
+                IF AVAIL prazo-compra THEN DO:
+                    RUN pi-aloca-ordem-cc ( NO, de-qtd-aux, ROWID(prazo-compra) ).
+                    RUN pi-aloca-ordem-cc ( YES, it-doc-fisico.quant-conf, ROWID(prazo-compra) ).
+                END.
+            END.
 
-                        if  avail saldo-terc THEN
-                            assign saldo-terc.dec-1 = saldo-terc.dec-1 - de-qtd-aux + it-doc-fisico.quant-conf
-                                   saldo-terc.dec-1 = if  saldo-terc.dec-1 < 0 then 0 
-                                                      else saldo-terc.dec-1.
-                    end. 
+            /* Alocacao do Saldo em Poder de Terceiros */
+            IF  it-doc-fisico.tipo-nota = 7             /* Fat Consig */
+            OR  it-doc-fisico.tipo-nota = 8 THEN DO:    /* Dev Consig */
+                FIND saldo-terc
+                    WHERE saldo-terc.cod-emitente = it-doc-fisico.cod-emitente
+                      AND saldo-terc.serie-docto  = it-doc-fisico.serie-comp
+                      AND saldo-terc.nro-docto    = it-doc-fisico.nro-comp
+                      AND saldo-terc.nat-operacao = it-doc-fisico.nat-comp
+                      AND saldo-terc.it-codigo    = it-doc-fisico.it-codigo
+                      AND saldo-terc.cod-refer    = it-doc-fisico.cod-refer
+                      AND saldo-terc.sequencia    = it-doc-fisico.seq-comp
+                    EXCLUSIVE-LOCK NO-WAIT NO-ERROR.
+                IF LOCKED saldo-terc THEN DO:
+                    ASSIGN l-erro-tx = YES
+                           c-erro-tx = "Saldo em poder de terceiros bloqueado por outro usuario!".
+                    UNDO, LEAVE.
+                END.
+                IF AVAIL saldo-terc THEN
+                    ASSIGN saldo-terc.dec-1 = saldo-terc.dec-1 - de-qtd-aux + it-doc-fisico.quant-conf
+                           saldo-terc.dec-1 = IF saldo-terc.dec-1 < 0 THEN 0
+                                              ELSE saldo-terc.dec-1.
+                RELEASE saldo-terc NO-ERROR.
+            END.
 
-                    RELEASE saldo-terc NO-ERROR.                
-                END.            
-            END.                  
+            RELEASE it-doc-fisico NO-ERROR.
         END.
-        
+
+        IF l-erro-tx THEN DO:
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   c-erro-tx).
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           c-erro-tx).
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
+
+        FIND FIRST bf-it-chk
+            WHERE bf-it-chk.serie-docto  = c-serie-docto
+              AND bf-it-chk.nro-docto    = c-nro-docto
+              AND bf-it-chk.cod-emitente = i-cod-emit
+              AND bf-it-chk.tipo-nota    = i-tp-nota
+              AND bf-it-chk.sequencia    = i-sequencia
+            NO-LOCK NO-ERROR.
+        IF NOT AVAIL bf-it-chk OR bf-it-chk.quant-conf <> de-qtd-esperada THEN DO:
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   'Falha ao confirmar gravacao do rateio/quantidade conferida no banco de dados!').
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           'Falha ao confirmar gravacao do rateio/quantidade conferida no banco de dados!').
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
 
         jsonOutput = NEW JsonObject().
         jsonOutput:ADD('detailedMessage',   'Processo realizado com sucesso!').
         jsonOutput:ADD('code',              '0').
         jsonOutput:ADD('message',           'Quantidade atualizada com sucesso no Datasul!').
-        jsonOutput:ADD('type',              'OK').   
-        
-        RETURN "OK".          
+        jsonOutput:ADD('quantConf',         IF AVAIL bf-it-chk THEN bf-it-chk.quant-conf ELSE de-qtd-esperada).
+        jsonOutput:ADD('type',              'OK').
 
+        RETURN "OK".
 
         CATCH erro AS Progress.Lang.Error:
             //RUN setErrorResponse(erro:GetMessage(1), OUTPUT jsonOutput).

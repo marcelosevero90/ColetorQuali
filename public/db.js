@@ -1444,6 +1444,112 @@ const DB = (() => {
       }
     }
 
+    // FASES 7 a 11: Novos Módulos Offline-First (Recebimento Físico, Estorno OP, MLA, Avaliação Crédito)
+    const specsNovosModulos = [
+      {
+        tipo: 'RECEBIMENTO_FISICO_QTD',
+        endpoint: '/fcSetItemDocFisicoQtdConferida',
+        buildPayload: (p) => {
+          const item = (Array.isArray(p.payload?.payload) && p.payload.payload[0]) ? p.payload.payload[0] : (p.payload || {});
+          return { ...item, payload: [item], codEmpresa: emp };
+        },
+        okMsg: (p) => `Recebimento NF #${p.payload?.nroDocto || ''} Seq ${p.payload?.sequencia || ''} sincronizado!`,
+        errFallback: 'Erro ao sincronizar conferência de Recebimento Físico'
+      },
+      {
+        tipo: 'RECEBIMENTO_FISICO_RATLOTE',
+        endpoint: '/fcSetItemRatLoteDocFisicoQtdConferida',
+        buildPayload: (p) => {
+          const arr = Array.isArray(p.payload?.payload) ? p.payload.payload : (Array.isArray(p.payload) ? p.payload : [p.payload]);
+          return { payload: arr, codEmpresa: emp };
+        },
+        okMsg: (p) => {
+          const arr = Array.isArray(p.payload?.payload) ? p.payload.payload : [];
+          const base = arr[0] || p.payload || {};
+          return `Rateio Lote NF #${base.nroDocto || ''} Seq ${base.sequencia || ''} sincronizado!`;
+        },
+        errFallback: 'Erro ao sincronizar rateio de lotes do Recebimento Físico'
+      },
+      {
+        tipo: 'ESTORNO_ORDEM_PROD',
+        endpoint: '/fcSetEstornoOrdProd',
+        buildPayload: (p) => {
+          const item = (Array.isArray(p.payload?.payload) && p.payload.payload[0]) ? p.payload.payload[0] : (p.payload || {});
+          return { ...item, payload: [item], codEmpresa: emp };
+        },
+        okMsg: (p) => `Estorno Reporte #${p.payload?.nrReporte || ''} (OP ${p.payload?.nrOrdProdu || ''}) sincronizado!`,
+        errFallback: 'Erro ao sincronizar estorno de ordem de produção'
+      },
+      {
+        tipo: 'MLA_APROV_REPROV',
+        endpoint: '/fcSetAprovReprovMLA',
+        buildPayload: (p) => {
+          const item = (Array.isArray(p.payload?.payload) && p.payload.payload[0]) ? p.payload.payload[0] : (p.payload || {});
+          return { ...item, payload: [item], codEmpresa: emp };
+        },
+        okMsg: (p) => `Documento MLA #${p.payload?.nrTrans || ''} (${p.payload?.tipoTrans === 1 ? 'Aprovado' : 'Reprovado'}) sincronizado!`,
+        errFallback: 'Erro ao sincronizar aprovação/reprovação MLA'
+      },
+      {
+        tipo: 'PEDVENDA_AVAL_CRED',
+        endpoint: '/fcSetAprovReprovPedVenda',
+        buildPayload: (p) => {
+          const item = (Array.isArray(p.payload?.payload) && p.payload.payload[0]) ? p.payload.payload[0] : (p.payload || {});
+          return { ...item, payload: [item], codEmpresa: emp };
+        },
+        okMsg: (p) => `Avaliação Pedido ${p.payload?.nrPedCli || ''} (${p.payload?.tpOper === 1 ? 'Aprovado' : 'Reprovado'}) sincronizada!`,
+        errFallback: 'Erro ao sincronizar avaliação de crédito do pedido'
+      }
+    ];
+
+    for (const spec of specsNovosModulos) {
+      const listaFase = pendentes.filter(p => p.tipo === spec.tipo);
+      for (const p of listaFase) {
+        try {
+          const payloadEnvio = spec.buildPayload(p);
+          const data = await dispararApi(spec.endpoint, payloadEnvio);
+          const isOk = (data.type === 'OK' || String(data.code) === '0') &&
+                       (!data.type || String(data.type).toUpperCase() !== 'ERROR');
+
+          if (isOk) {
+            await remove('fila_sync', p.id_uuid);
+            processados++;
+            const msgOk = spec.okMsg(p);
+            await registrarAuditoriaSync(p, 'SINCRONIZADO_FILA', msgOk, 200);
+            relatorio.push({
+              id_uuid: p.id_uuid,
+              tipo: p.tipo,
+              status: 'OK',
+              mensagem: msgOk
+            });
+          } else {
+            erros++;
+            const msgErro = data.detailedMessage || data.message || spec.errFallback;
+            p.ultimoErro = msgErro;
+            await put('fila_sync', p, emp);
+            await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', msgErro, 200);
+            relatorio.push({
+              id_uuid: p.id_uuid,
+              tipo: p.tipo,
+              status: 'ERROR',
+              mensagem: msgErro
+            });
+          }
+        } catch (err) {
+          erros++;
+          p.ultimoErro = err.message;
+          await put('fila_sync', p, emp);
+          await registrarAuditoriaSync(p, 'ERRO_SYNC_FILA', err.message, 0);
+          relatorio.push({
+            id_uuid: p.id_uuid,
+            tipo: p.tipo,
+            status: 'ERROR',
+            mensagem: err.message
+          });
+        }
+      }
+    }
+
     return {
       success: erros === 0,
       processados,

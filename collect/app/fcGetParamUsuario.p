@@ -131,6 +131,7 @@ PROCEDURE pi-find:
             oJsonOutput:ADD("permCredAvCli",    fmsc-usuar-mestre.l-permis-credito[1]).
             oJsonOutput:ADD("permProducao",     fmsc-usuar-mestre.l-producao).
             oJsonOutput:ADD("permRepRepOrd",    fmsc-usuar-mestre.l-permis-rep-ordem-prod[1]).
+            oJsonOutput:ADD("permEstOrdProd",   fmsc-usuar-mestre.l-permis-est-ordem-prod[1]).
             oJsonOutput:ADD("empresas",         oJsonEmpresas).
             
             oJsonArray :ADD(oJsonOutput).
@@ -155,6 +156,7 @@ PROCEDURE pi-find:
             oJsonOutput:ADD("permCredAvCli",    NO).
             oJsonOutput:ADD("permProducao",     NO).
             oJsonOutput:ADD("permRepRepOrd",    NO).
+            oJsonOutput:ADD("permEstOrdProd",   NO).
             oJsonOutput:ADD("empresas",         oJsonEmpresas).
             
             oJsonArray :ADD(oJsonOutput).

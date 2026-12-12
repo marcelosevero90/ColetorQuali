@@ -20,9 +20,11 @@ app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 // Rotas de API
 const aliasService = require('./routes/aliasService');
 const datasulApi = require('./routes/datasulApi');
+const pushService = require('./routes/pushService');
 
 app.use('/api/discovery', aliasService);
 app.use('/api/datasul', datasulApi);
+app.use('/api/push', pushService);
 
 // Sanitização defensiva de localização Datasul:
 // No Datasul CE0105/CE0206, código vazio "" tem descrição "BRANCO".
@@ -433,7 +435,7 @@ app.all('/api/pasoe-proxy', async (req, res) => {
     }
 
     const controller = new AbortController();
-    const timeoutMs = parseInt(req.headers['x-timeout-ms'] || '30000', 10);
+    const timeoutMs = parseInt(req.headers['x-timeout-ms'] || '60000', 10);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     const fetchOptions = {
@@ -464,6 +466,14 @@ app.all('/api/pasoe-proxy', async (req, res) => {
             }
           });
         }
+      }
+      if (targetUrl && /\/fcSet/i.test(targetUrl)) {
+        const ref = Array.isArray(bodyEnvio?.payload) && bodyEnvio.payload[0] ? bodyEnvio.payload[0] : bodyEnvio;
+        const resumo = {};
+        ['nroDocto', 'serieDocto', 'codEmitente', 'tipoNota', 'sequencia', 'itCodigo', 'quantConf', 'quantidade', 'nrTrans', 'nrOrdProdu', 'nrPedido'].forEach(k => {
+          if (ref && ref[k] !== undefined && ref[k] !== '') resumo[k] = ref[k];
+        });
+        console.log('[PROXY SET]', targetUrl, JSON.stringify(resumo));
       }
       fetchOptions.body = JSON.stringify(bodyEnvio);
     }
@@ -499,51 +509,8 @@ app.all('/api/pasoe-proxy', async (req, res) => {
     if (contentType.includes('application/json') || bodyText.trim().startsWith('{') || bodyText.trim().startsWith('[')) {
       try {
         const json = JSON.parse(bodyText);
-        if (targetUrl && (targetUrl.includes('fcGetOrdemProdEst') || targetUrl.includes('qdcGetOrdemProdEst'))) {
-          let items = Array.isArray(json.items) ? json.items : (Array.isArray(json) ? json : []);
-          let payload = req.body || {};
-          if (Array.isArray(payload.payload) && payload.payload.length > 0) {
-            payload = payload.payload[0];
-          }
-
-          const nrOrdProdu = Number(payload.nrOrdProdu || 0);
-          const itCodigo = (payload.itCodigo || '').trim().toLowerCase();
-          const dtCorte = (payload.dtCorte || '').trim();
-
-          // Mescla ordens locais de teste (garante a OP 279059 do print com seu erro)
-          try {
-            const dbMock = require('./services/totvsDataStore');
-            const mockOps = (dbMock.data?.ord_prod || []).filter(op =>
-              !items.some(it => String(it.nrOrdProdu) === String(op.nrOrdProdu))
-            );
-            items = [...mockOps, ...items];
-          } catch (eMock) {}
-
-          if (nrOrdProdu) {
-            items = items.filter(op => Number(op.nrOrdProdu) === nrOrdProdu);
-          } else if (itCodigo) {
-            items = items.filter(op => (op.itCodigo || '').toLowerCase().startsWith(itCodigo));
-          }
-
-          if (dtCorte) {
-            items = items.filter(op => {
-              const dt = String(op.dtEmissao || op.dtInicio || '').slice(0, 10);
-              return !dt || dt >= dtCorte;
-            });
-          }
-
-          if (items.length > 250) {
-            items = items.slice(0, 250);
-          }
-
-          json = {
-            total: items.length,
-            hasNext: false,
-            items: items.map(op => ({
-              ...op,
-              qtSaldo: Number(op.qtSaldo !== undefined ? op.qtSaldo : (Number(op.qtOrdem || 0) - Number(op.qtProduzida || 0)))
-            }))
-          };
+        if (targetUrl && /\/fcSet/i.test(targetUrl)) {
+          console.log('[PROXY RESP]', targetUrl, 'status=' + response.status, 'type=' + (json?.type || '-'), 'msg=' + String(json?.message || json?.detailedMessage || '').slice(0, 160));
         }
         return res.json(json);
       } catch (e) {
@@ -574,16 +541,28 @@ app.all('/api/pasoe-proxy', async (req, res) => {
   }
 });
 
-// Servir frontend estático PWA
-app.use(express.static(path.join(__dirname, 'public')));
+// Servir frontend estático PWA (evita cache obsoleto de HTML/JS/CSS em testes e atualizações)
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res, filePath) => {
+    if (/\.(html|js|css)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+  }
+}));
 
 // Rota exclusiva para o Painel Administrativo TOTVS Datasul / PASOE
 app.get('/admin', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) return next();
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 

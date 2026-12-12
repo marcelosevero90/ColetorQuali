@@ -1,0 +1,174 @@
+ADD SEQUENCE "seq-fmsc-push"
+  INITIAL 0
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+  MIN-VAL 0
+  MAX-VAL 999999999
+
+ADD TABLE "fmsc-push-notific"
+  AREA "Dados Area"
+  LABEL "Log Push Notificacoes App"
+  DESCRIPTION "Controle de notificacoes Push enviadas pelo RPW para o Coletor Quali"
+  DUMP-NAME "fms004"
+
+ADD FIELD "num-seq" OF "fmsc-push-notific" AS integer 
+  FORMAT ">>>>>>>>9"
+  INITIAL "0"
+  LABEL "Sequencia"
+  POSITION 2
+  MAX-WIDTH 4
+  COLUMN-LABEL "Seq"
+  ORDER 10
+  MANDATORY
+
+ADD FIELD "cod-alias" OF "fmsc-push-notific" AS character 
+  FORMAT "x(40)"
+  INITIAL ""
+  LABEL "Alias"
+  POSITION 3
+  MAX-WIDTH 80
+  COLUMN-LABEL "Alias"
+  ORDER 20
+
+ADD FIELD "cod-modulo" OF "fmsc-push-notific" AS character 
+  DESCRIPTION "MLA ou CREDITO"
+  FORMAT "x(20)"
+  INITIAL ""
+  LABEL "Modulo"
+  POSITION 4
+  MAX-WIDTH 40
+  COLUMN-LABEL "Modulo"
+  ORDER 30
+
+ADD FIELD "chave-doc" OF "fmsc-push-notific" AS character 
+  DESCRIPTION "Chave unica do documento (nr-trans ou nome-abrev|nr-pedcli)"
+  FORMAT "x(80)"
+  INITIAL ""
+  LABEL "Chave Documento"
+  POSITION 5
+  MAX-WIDTH 160
+  COLUMN-LABEL "Chave Doc"
+  ORDER 40
+
+ADD FIELD "cod-usuar" OF "fmsc-push-notific" AS character 
+  FORMAT "x(20)"
+  INITIAL ""
+  LABEL "Usuario"
+  POSITION 6
+  MAX-WIDTH 40
+  COLUMN-LABEL "Usuario"
+  ORDER 50
+
+ADD FIELD "ep-codigo" OF "fmsc-push-notific" AS character 
+  FORMAT "x(5)"
+  INITIAL ""
+  LABEL "Empresa"
+  POSITION 7
+  MAX-WIDTH 10
+  COLUMN-LABEL "Emp"
+  ORDER 60
+
+ADD FIELD "cod-estabel" OF "fmsc-push-notific" AS character 
+  FORMAT "x(5)"
+  INITIAL ""
+  LABEL "Estabelecimento"
+  POSITION 8
+  MAX-WIDTH 10
+  COLUMN-LABEL "Estab"
+  ORDER 70
+
+ADD FIELD "titulo" OF "fmsc-push-notific" AS character 
+  FORMAT "x(120)"
+  INITIAL ""
+  LABEL "Titulo"
+  POSITION 9
+  MAX-WIDTH 240
+  COLUMN-LABEL "Titulo"
+  ORDER 80
+
+ADD FIELD "mensagem" OF "fmsc-push-notific" AS character 
+  FORMAT "x(300)"
+  INITIAL ""
+  LABEL "Mensagem"
+  POSITION 10
+  MAX-WIDTH 600
+  COLUMN-LABEL "Mensagem"
+  ORDER 90
+
+ADD FIELD "status-envio" OF "fmsc-push-notific" AS character 
+  DESCRIPTION "ENVIADO, SEM_DISPOSITIVO ou ERRO"
+  FORMAT "x(20)"
+  INITIAL ""
+  LABEL "Status Envio"
+  POSITION 11
+  MAX-WIDTH 40
+  COLUMN-LABEL "Status"
+  ORDER 100
+
+ADD FIELD "http-status" OF "fmsc-push-notific" AS integer 
+  FORMAT ">>>9"
+  INITIAL "0"
+  LABEL "HTTP Status"
+  POSITION 12
+  MAX-WIDTH 4
+  COLUMN-LABEL "HTTP"
+  ORDER 110
+
+ADD FIELD "retorno-api" OF "fmsc-push-notific" AS character 
+  FORMAT "x(300)"
+  INITIAL ""
+  LABEL "Retorno API"
+  POSITION 13
+  MAX-WIDTH 600
+  COLUMN-LABEL "Retorno"
+  ORDER 120
+
+ADD FIELD "dt-envio" OF "fmsc-push-notific" AS date 
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "Data Envio"
+  POSITION 14
+  MAX-WIDTH 4
+  COLUMN-LABEL "Dt Envio"
+  ORDER 130
+
+ADD FIELD "hr-envio" OF "fmsc-push-notific" AS character 
+  FORMAT "x(8)"
+  INITIAL ""
+  LABEL "Hora Envio"
+  POSITION 15
+  MAX-WIDTH 16
+  COLUMN-LABEL "Hr Envio"
+  ORDER 140
+
+ADD FIELD "dt-hr-envio" OF "fmsc-push-notific" AS datetime 
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  INITIAL ?
+  LABEL "Dt/Hr Envio"
+  POSITION 16
+  MAX-WIDTH 8
+  COLUMN-LABEL "Dt/Hr Envio"
+  ORDER 150
+
+ADD INDEX "idx-seq" ON "fmsc-push-notific" 
+  AREA "Indice Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "num-seq" ASCENDING 
+
+ADD INDEX "idx-doc-usuar" ON "fmsc-push-notific" 
+  AREA "Indice Area"
+  UNIQUE
+  INDEX-FIELD "cod-modulo" ASCENDING 
+  INDEX-FIELD "chave-doc" ASCENDING 
+  INDEX-FIELD "cod-usuar" ASCENDING 
+
+ADD INDEX "idx-dt-envio" ON "fmsc-push-notific" 
+  AREA "Indice Area"
+  INDEX-FIELD "dt-envio" ASCENDING 
+  INDEX-FIELD "cod-modulo" ASCENDING 
+
+.
+PSC
+cpstream=ibm850
+.

@@ -126,13 +126,15 @@ PROCEDURE pi-find:
         oJsonOutput:ADD("chaveDoc" ,            mla-doc-pend-aprov.chave-doc).
         oJsonOutput:ADD("descTitCampo",         fn-free-accent(cDescTitCampo) ).
         oJsonOutput:ADD("nrTrans" ,             mla-doc-pend-aprov.nr-trans).
+        oJsonOutput:ADD("epCodigo",             mla-doc-pend-aprov.ep-codigo ).
+        oJsonOutput:ADD("codEstabel",           mla-doc-pend-aprov.cod-estabel ).
         oJsonOutput:ADD("alternativo" ,         FALSE). 
         oJsonOutput:ADD("dscAlternativo" ,      'NÆo').
         oJsonOutput:ADD("codUsuar" ,            mla-doc-pend-aprov.cod-usuar).
         oJsonOutput:ADD("codUsuarDoc" ,         mla-doc-pend-aprov.cod-usuar-doc).
         oJsonOutput:ADD("codUsuarTrans" ,       mla-doc-pend-aprov.cod-usuar-trans).        
         oJsonOutput:ADD("codTipDoc",            mla-doc-pend-aprov.cod-Tip-Doc ).
-        oJsonOutput:ADD("desTipDoc",            fn-free-accent(mla-tipo-doc-aprov.des-tip-doc) ).
+        oJsonOutput:ADD("desTipDoc",            IF AVAIL mla-tipo-doc-aprov THEN fn-free-accent(mla-tipo-doc-aprov.des-tip-doc) ELSE '' ).
         oJsonOutput:ADD("nomeUsuario",          IF AVAIL b-mla-usuar-aprov       THEN fn-free-accent(b-mla-usuar-aprov.nome-usuar)          ELSE '' ).
         oJsonOutput:ADD("nomeUsuarioDoc",       IF AVAIL b-mla-usuar-aprov-doc   THEN fn-free-accent(b-mla-usuar-aprov-doc.nome-usuar)      ELSE '' ).
         oJsonOutput:ADD("nomeUsuarTrans",       IF AVAIL b-mla-usuar-aprov-trans THEN fn-free-accent(b-mla-usuar-aprov-trans.nome-usuar)    ELSE '' ).        
@@ -163,6 +165,9 @@ PROCEDURE pi-find:
           AND mla-doc-pend-aprov.ind-situacao   = 1 //pendente
           AND mla-doc-pend-aprov.cod-usuar      = mla-usuar-aprov-altern.cod-usuar . 
           
+          FIND FIRST mla-tipo-doc-aprov NO-LOCK
+            WHERE mla-tipo-doc-aprov.cod-tip-doc = mla-doc-pend-aprov.cod-Tip-Doc NO-ERROR.
+
           FIND FIRST mla-usuar-aprov NO-LOCK
             WHERE mla-usuar-aprov.cod-usuar = mla-doc-pend-aprov.cod-usuar  //mla-doc-pend-aprov.cod-usuar 
             NO-ERROR.
@@ -209,16 +214,18 @@ PROCEDURE pi-find:
         oJsonOutput:ADD("chaveDoc" ,            mla-doc-pend-aprov.chave-doc).
         oJsonOutput:ADD("descTitCampo",         fn-free-accent(cDescTitCampo) ).
         oJsonOutput:ADD("nrTrans" ,             mla-doc-pend-aprov.nr-trans).
+        oJsonOutput:ADD("epCodigo",             mla-doc-pend-aprov.ep-codigo ).
+        oJsonOutput:ADD("codEstabel",           mla-doc-pend-aprov.cod-estabel ).
         oJsonOutput:ADD("alternativo" ,         TRUE).        
         oJsonOutput:ADD("dscAlternativo" ,      'Sim').
         oJsonOutput:ADD("codUsuar" ,            mla-doc-pend-aprov.cod-usuar).
         oJsonOutput:ADD("codUsuarDoc" ,         mla-doc-pend-aprov.cod-usuar-doc).
         oJsonOutput:ADD("codUsuarTrans" ,       mla-doc-pend-aprov.cod-usuar-trans).        
         oJsonOutput:ADD("codTipDoc",            mla-doc-pend-aprov.cod-Tip-Doc ).
-        oJsonOutput:ADD("desTipDoc",            fn-free-accent(mla-tipo-doc-aprov.des-tip-doc) ).
+        oJsonOutput:ADD("desTipDoc",            IF AVAIL mla-tipo-doc-aprov THEN fn-free-accent(mla-tipo-doc-aprov.des-tip-doc) ELSE '' ).
         oJsonOutput:ADD("nomeUsuario",          IF AVAIL b-mla-usuar-aprov THEN fn-free-accent(b-mla-usuar-aprov.nome-usuar) ELSE '' ).
-        oJsonOutput:ADD("nomeUsuarioDoc",       IF AVAIL b-mla-usuar-aprov THEN fn-free-accent(b-mla-usuar-aprov-doc.nome-usuar) ELSE '' ).
-        oJsonOutput:ADD("nomeUsuarTrans",       IF AVAIL b-mla-usuar-aprov THEN fn-free-accent(b-mla-usuar-aprov-trans.nome-usuar) ELSE '' ).        
+        oJsonOutput:ADD("nomeUsuarioDoc",       IF AVAIL b-mla-usuar-aprov-doc   THEN fn-free-accent(b-mla-usuar-aprov-doc.nome-usuar)   ELSE '' ).
+        oJsonOutput:ADD("nomeUsuarTrans",       IF AVAIL b-mla-usuar-aprov-trans THEN fn-free-accent(b-mla-usuar-aprov-trans.nome-usuar) ELSE '' ).        
         oJsonOutput:ADD("codLotacaoTrans",      mla-doc-pend-aprov.cod-Lotacao-Trans ).
         oJsonOutput:ADD("nomeLotacaoTrans",     IF AVAIL mla-lotacao THEN fn-free-accent(mla-lotacao.desc-lotacao) ELSE '' ).
         oJsonOutput:ADD("codLotacaoDoc",        mla-doc-pend-aprov.cod-lotacao-doc ).

@@ -328,7 +328,8 @@ router.get('/aliases', async (req, res) => {
   const isRaw = req.query.raw === '1' && req.headers['x-alias-sync'] === '1';
   const lista = Object.values(aliases).map(a => ({
     ...a,
-    senhaIntegracao: isRaw ? (a.senhaIntegracao || '') : (a.senhaIntegracao ? '********' : '')
+    senhaIntegracao: isRaw ? (a.senhaIntegracao || '') : (a.senhaIntegracao ? '********' : ''),
+    pushSecret: isRaw ? (a.pushSecret || '') : (a.pushSecret ? '********' : '')
   }));
   return res.json({
     success: true,
@@ -347,6 +348,7 @@ router.post('/aliases', async (req, res) => {
     pasoeUrl,
     usuarioIntegracao,
     senhaIntegracao,
+    pushSecret,
     descricao,
     status
   } = req.body;
@@ -378,6 +380,9 @@ router.post('/aliases', async (req, res) => {
     senhaIntegracao: (senhaIntegracao !== undefined && senhaIntegracao !== '' && senhaIntegracao !== '********')
       ? senhaIntegracao
       : (existente.senhaIntegracao || ''),
+    pushSecret: (pushSecret !== undefined && pushSecret !== '' && pushSecret !== '********')
+      ? pushSecret.trim()
+      : (existente.pushSecret || ''),
     descricao: (descricao || '').trim(),
     status: (status || 'ativo').trim().toLowerCase(),
     atualizadoEm: new Date().toISOString()
@@ -392,7 +397,11 @@ router.post('/aliases', async (req, res) => {
   return res.json({
     success: true,
     mensagem: `ALIAS '${chave}' salvo com sucesso!`,
-    registro: { ...aliases[chave], senhaIntegracao: aliases[chave].senhaIntegracao ? '********' : '' }
+    registro: {
+      ...aliases[chave],
+      senhaIntegracao: aliases[chave].senhaIntegracao ? '********' : '',
+      pushSecret: aliases[chave].pushSecret ? '********' : ''
+    }
   });
 });
 

@@ -83,7 +83,7 @@ PROCEDURE pi-find:
 
     FOR EACH ITEM NO-LOCK
        WHERE (IF cLastItCodigo <> "" AND cLastItCodigo <> ? THEN ITEM.it-codigo > cLastItCodigo ELSE TRUE)
-         AND ITEM.cod-obsoleto = 1
+         AND ITEM.cod-obsoleto < 4
          AND ITEM.tipo-contr < 3
        BY ITEM.it-codigo:
 

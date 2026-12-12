@@ -263,6 +263,7 @@ router.all(['/fcGetParamUsuario', '/qdcGetParamUsuario'], exigirBasicAuth, (req,
       permCredito: Boolean(reg.permCredito),
       permProducao: Boolean(reg.permProducao),
       permRepRepOrd: Boolean(reg.permRepRepOrd ?? reg.permProducao),
+      permEstOrdProd: Boolean(reg.permEstOrdProd ?? reg.permProducao),
       permEstoqReqAte: Boolean(reg.permEstoqReqAte),
       permEstoqReqDev: Boolean(reg.permEstoqReqDev),
       permEstoqReqMov: Boolean(reg.permEstoqReqMov),
@@ -289,6 +290,7 @@ router.all(['/fcGetParamUsuario', '/qdcGetParamUsuario'], exigirBasicAuth, (req,
       permCredito: false,
       permProducao: false,
       permRepRepOrd: false,
+      permEstOrdProd: false,
       permEstoqReqAte: false,
       permEstoqReqDev: false,
       permEstoqReqMov: false,
@@ -1563,6 +1565,10 @@ async function proxyPasoeOuFallback(endpoint, req, res, fallbackFn) {
           item.permProducao = uLocal ? Boolean(uLocal.permProducao) : true;
           item.permRepRepOrd = uLocal ? Boolean(uLocal.permRepRepOrd ?? uLocal.permProducao) : true;
         }
+        if (item.permEstOrdProd === undefined) {
+          const uLocal = (db.data.fmsc_usuar_mestre || []).find(u => u.codUsuario.toLowerCase() === (item.codUsuario || '').toLowerCase());
+          item.permEstOrdProd = uLocal ? Boolean(uLocal.permEstOrdProd ?? uLocal.permProducao) : true;
+        }
       });
     }
 
@@ -2083,6 +2089,445 @@ router.all(['/fcSetReporteOrdProd', '/qdcSetReporteOrdProd'], async (req, res) =
       code: '0',
       message: 'Ordem Prod Reportada com sucesso!',
       detailedMessage: 'Ordem Prod Reportada com sucesso!'
+    });
+  });
+});
+
+// =============================================================================
+// RECEBIMENTO FÍSICO (ESTOQUE - RE1001): doc-fisico / it-doc-fisico / rat-lote
+// =============================================================================
+
+router.all(['/fcGetDocFisico', '/qdcGetDocFisico'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetDocFisico', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const codEstabel = (payload.codEstabel || r.headers['codestabel'] || '101').trim();
+    const companyId = extrairCompanyId(r);
+
+    const lista = (db.data.doc_fisico || []).filter(d =>
+      db.matchEmpresa(d.codEmpresa || '001', companyId) &&
+      Number(d.situacao) === 1 &&
+      (!codEstabel || String(d.codEstabel).trim() === codEstabel)
+    );
+
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcGetItemDocFisico', '/qdcGetItemDocFisico'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetItemDocFisico', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const nroDocto = String(payload.nroDocto || '').trim();
+    const serieDocto = String(payload.serieDocto || '').trim();
+    const codEmitente = Number(payload.codEmitente || 0);
+    const tipoNota = Number(payload.tipoNota || 0);
+
+    const lista = (db.data.it_doc_fisico || []).filter(it =>
+      String(it.nroDocto).trim() === nroDocto &&
+      String(it.serieDocto).trim() === serieDocto &&
+      Number(it.codEmitente) === codEmitente &&
+      Number(it.tipoNota) === tipoNota &&
+      it.baixaCe !== false
+    );
+
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcGetRatLoteDocFisico', '/qdcGetRatLoteDocFisico'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetRatLoteDocFisico', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const nroDocto = String(payload.nroDocto || '').trim();
+    const serieDocto = String(payload.serieDocto || '').trim();
+    const codEmitente = Number(payload.codEmitente || 0);
+    const tipoNota = Number(payload.tipoNota || 0);
+    const sequencia = Number(payload.sequencia || 0);
+
+    const lista = (db.data.rat_lote || []).filter(rl =>
+      String(rl.nroDocto).trim() === nroDocto &&
+      String(rl.serieDocto).trim() === serieDocto &&
+      Number(rl.codEmitente) === codEmitente &&
+      Number(rl.tipoNota) === tipoNota &&
+      Number(rl.sequencia) === sequencia
+    );
+
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcGetRatLoteItemValidar', '/qdcGetRatLoteItemValidar'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetRatLoteItemValidar', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const itCodigo = String(payload.itCodigo || '').trim();
+    const codEstabel = String(payload.codEstabel || '101').trim();
+    const codDepos = String(payload.codDepos || '').trim().toUpperCase();
+    const codLocaliz = String(payload.codLocaliz || '').trim();
+    const lote = String(payload.lote || '').trim();
+    const dtValiLote = String(payload.dtValiLote || '').trim();
+    const dtFabric = String(payload.dtFabric || '').trim();
+    const quantidade = Number(payload.quantidade || 0);
+    const erros = [];
+
+    const item = (db.data.item || []).find(it => String(it.itCodigo).trim() === itCodigo);
+    if (!item) {
+      return s.json({
+        type: 'ERROR',
+        code: '17006',
+        message: `Item ${itCodigo} não encontrado!`,
+        detailedMessage: `Item ${itCodigo} não encontrado!`
+      });
+    }
+
+    if (Number(item.tipoConEst) === 3) {
+      if (!lote) {
+        erros.push('Item é controlado por lote mas lote não foi informado!');
+      } else if (!dtValiLote || !dtFabric) {
+        erros.push('Data de validade e data de fabricação do Lote devem ser informados!');
+      }
+    }
+    if (quantidade <= 0) {
+      erros.push('Quantidade deve ser maior que zero!');
+    }
+    const dep = (db.data.deposito || []).find(d => String(d.codDepos).trim().toUpperCase() === codDepos);
+    if (!dep) {
+      erros.push(`Depósito ${codDepos} não encontrado!`);
+    }
+    if (codLocaliz) {
+      const locsEmp = (db.data.localizacao || []).filter(l => !l.codEstabel || String(l.codEstabel).trim() === codEstabel);
+      if (locsEmp.length > 0) {
+        const locOk = locsEmp.find(l =>
+          String(l.codDepos || '').trim().toUpperCase() === codDepos &&
+          String(l.codLocaliz || '').trim().toUpperCase() === codLocaliz.toUpperCase()
+        );
+        if (!locOk && item.locUnica) {
+          erros.push(`Localização ${codLocaliz}/${codDepos}/${codEstabel} não encontrado!`);
+        }
+      }
+    }
+
+    if (erros.length > 0) {
+      const joined = erros.join('|');
+      return s.json({ type: 'ERROR', code: '17006', message: joined, detailedMessage: joined });
+    }
+
+    const retArr = [{
+      itCodigo: item.itCodigo,
+      descItem: item.descItem,
+      unItem: item.un || 'UN',
+      nomeDepos: dep.nome || codDepos,
+      valLoteSE: dtValiLote || '9999-12-31'
+    }];
+    return s.json({
+      type: 'OK',
+      code: '0',
+      detailedMessage: 'OK',
+      message: JSON.stringify(retArr)
+    });
+  });
+});
+
+router.all(['/fcSetItemDocFisicoQtdConferida', '/qdcSetItemDocFisicoQtdConferida'], async (req, res) => {
+  return proxyPasoeOuFallback('fcSetItemDocFisicoQtdConferida', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const nroDocto = String(payload.nroDocto || '').trim();
+    const serieDocto = String(payload.serieDocto || '').trim();
+    const codEmitente = Number(payload.codEmitente || 0);
+    const tipoNota = Number(payload.tipoNota || 0);
+    const sequencia = Number(payload.sequencia || 0);
+    const quantConf = Number(payload.quantConf || 0);
+
+    const itDoc = (db.data.it_doc_fisico || []).find(it =>
+      String(it.nroDocto).trim() === nroDocto &&
+      String(it.serieDocto).trim() === serieDocto &&
+      Number(it.codEmitente) === codEmitente &&
+      Number(it.tipoNota) === tipoNota &&
+      Number(it.sequencia) === sequencia
+    );
+
+    if (!itDoc) {
+      const msg = `Item Doc Fisico ${nroDocto} - ${serieDocto} - ${codEmitente} não encontrado!`;
+      return s.json({ type: 'ERROR', code: '15921', message: msg, detailedMessage: msg });
+    }
+
+    const rats = (db.data.rat_lote || []).filter(rl =>
+      String(rl.nroDocto).trim() === nroDocto &&
+      String(rl.serieDocto).trim() === serieDocto &&
+      Number(rl.codEmitente) === codEmitente &&
+      Number(rl.tipoNota) === tipoNota &&
+      Number(rl.sequencia) === sequencia
+    );
+
+    if (rats.length === 1) {
+      rats[0].quantidade = quantConf;
+    } else if (rats.length > 1) {
+      const soma = rats.reduce((acc, x) => acc + Number(x.quantidade || 0), 0);
+      if (Math.abs(soma - quantConf) > 0.0001) {
+        const msg = `Quantidade estoque ${soma} diferente da quantidade contada ${quantConf}`;
+        return s.json({ type: 'ERROR', code: '17341', message: msg, detailedMessage: msg });
+      }
+    }
+
+    itDoc.quantConf = quantConf;
+    db.saveToDisk();
+    return s.json({
+      type: 'OK',
+      code: '0',
+      message: 'Quantidade atualizada com sucesso no Datasul!',
+      detailedMessage: 'Processo realizado com sucesso!'
+    });
+  });
+});
+
+router.all(['/fcSetItemRatLoteDocFisicoQtdConferida', '/qdcSetItemRatLoteDocFisicoQtdConferida'], async (req, res) => {
+  return proxyPasoeOuFallback('fcSetItemRatLoteDocFisicoQtdConferida', req, res, (r, s) => {
+    const arr = Array.isArray(r.body?.payload) ? r.body.payload : [extrairPayload(r)];
+    if (!arr.length) {
+      return s.json({ type: 'ERROR', code: '17006', message: 'Payload de rateio vazio.', detailedMessage: 'Payload de rateio vazio.' });
+    }
+    const base = arr[0];
+    const nroDocto = String(base.nroDocto || '').trim();
+    const serieDocto = String(base.serieDocto || '').trim();
+    const codEmitente = Number(base.codEmitente || 0);
+    const tipoNota = Number(base.tipoNota || 0);
+    const sequencia = Number(base.sequencia || 0);
+
+    const itDoc = (db.data.it_doc_fisico || []).find(it =>
+      String(it.nroDocto).trim() === nroDocto &&
+      String(it.serieDocto).trim() === serieDocto &&
+      Number(it.codEmitente) === codEmitente &&
+      Number(it.tipoNota) === tipoNota &&
+      Number(it.sequencia) === sequencia
+    );
+    if (!itDoc) {
+      const msg = `Item Doc Fisico ${nroDocto} - ${serieDocto} - ${codEmitente} - Seq: ${sequencia} não encontrado!`;
+      return s.json({ type: 'ERROR', code: '17006', message: msg, detailedMessage: msg });
+    }
+
+    db.data.rat_lote = (db.data.rat_lote || []).filter(rl => !(
+      String(rl.nroDocto).trim() === nroDocto &&
+      String(rl.serieDocto).trim() === serieDocto &&
+      Number(rl.codEmitente) === codEmitente &&
+      Number(rl.tipoNota) === tipoNota &&
+      Number(rl.sequencia) === sequencia
+    ));
+
+    let somaTotal = 0;
+    arr.forEach(entry => {
+      const qtd = Number(entry.quantidade || 0);
+      somaTotal += qtd;
+      const dep = (db.data.deposito || []).find(d => String(d.codDepos).trim().toUpperCase() === String(entry.codDepos || '').trim().toUpperCase());
+      db.data.rat_lote.push({
+        codEmpresa: itDoc.codEmpresa || '001',
+        nroDocto,
+        serieDocto,
+        codEmitente,
+        tipoNota,
+        sequencia,
+        itCodigo: itDoc.itCodigo,
+        descItem: itDoc.descItem,
+        unItem: itDoc.unItem || 'UN',
+        codDepos: String(entry.codDepos || '').trim().toUpperCase(),
+        nomeDepos: dep?.nome || String(entry.codDepos || '').trim().toUpperCase(),
+        codLocaliz: String(entry.codLocaliz || '').trim(),
+        lote: String(entry.lote || '').trim(),
+        dtValiLote: entry.dtValiLote || '',
+        datFabriccLote: entry.datFabriccLote || entry.dtFabric || '',
+        quantidade: qtd,
+        codRefer: String(entry.codRefer || '').trim()
+      });
+    });
+
+    itDoc.quantConf = Number(somaTotal.toFixed(4));
+    db.saveToDisk();
+    return s.json({
+      type: 'OK',
+      code: '0',
+      message: 'Quantidade atualizada com sucesso no Datasul!',
+      detailedMessage: 'Processo realizado com sucesso!'
+    });
+  });
+});
+
+// =============================================================================
+// ESTORNO DE ORDEM DE PRODUÇÃO: fcGetOrdemProdMovto.p / fcSetEstornoOrdProd.p
+// =============================================================================
+
+router.all(['/fcGetOrdemProdMovto', '/qdcGetOrdemProdMovto'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetOrdemProdMovto', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const nrOrdProdu = Number(payload.nrOrdProdu || 0);
+
+    const lista = (db.data.rep_prod || []).filter(rp =>
+      Number(rp.nrOrdProdu) === nrOrdProdu && Number(rp.qtEstorno || 0) === 0
+    );
+
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcSetEstornoOrdProd', '/qdcSetEstornoOrdProd'], async (req, res) => {
+  return proxyPasoeOuFallback('fcSetEstornoOrdProd', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const nrReporte = Number(payload.nrReporte || payload['nr-reporte'] || 0);
+
+    const rep = (db.data.rep_prod || []).find(rp => Number(rp.nrReporte) === nrReporte && Number(rp.qtEstorno || 0) === 0);
+    if (!rep) {
+      return s.json({
+        type: 'ERROR',
+        code: '17006',
+        message: 'Reporte para o movimento não encontrado: ' + nrReporte,
+        detailedMessage: 'Reporte para o movimento não encontrado: ' + nrReporte
+      });
+    }
+
+    rep.qtEstorno = Number(rep.qtReporte || 0);
+    const ord = (db.data.ord_prod || []).find(op => Number(op.nrOrdProdu) === Number(rep.nrOrdProdu));
+    if (ord) {
+      ord.qtProduzida = Math.max(0, Number(ord.qtProduzida || 0) - Number(rep.qtReporte || 0));
+      ord.qtSaldo = Number(ord.qtOrdem || 0) - ord.qtProduzida;
+      if (Number(ord.estado) === 7 && ord.qtProduzida < Number(ord.qtOrdem || 0)) {
+        ord.estado = ord.qtProduzida > 0 ? 6 : 2;
+        ord.dscSituacao = ord.qtProduzida > 0 ? 'Iniciada' : 'Liberada';
+      }
+    }
+    db.saveToDisk();
+
+    return s.json({
+      type: 'OK',
+      code: '0',
+      message: 'Ordem Prod Estornada com sucesso!',
+      detailedMessage: 'Ordem Prod Estornada com sucesso!'
+    });
+  });
+});
+
+// =============================================================================
+// COMPRAS - MLA: fcGetTipoDocAprovMLA / fcGetMLA / fcGetMotivRejMLA / fcSetAprovReprovMLA
+// =============================================================================
+
+router.all(['/fcGetTipoDocAprovMLA', '/qdcGetTipoDocAprovMLA'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetTipoDocAprovMLA', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const codEstabel = String(payload.codEstabel || r.headers['codestabel'] || '101').trim();
+    const lista = (db.data.mla_tipo_doc || []).filter(t => !codEstabel || !t.codEstabel || String(t.codEstabel).trim() === codEstabel);
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcGetMLA', '/qdcGetMLA'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetMLA', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const codEstabel = String(payload.codEstabel || r.headers['codestabel'] || '101').trim();
+    const lista = (db.data.mla_doc_pend || []).filter(d =>
+      Number(d.indSituacao) === 1 &&
+      (!codEstabel || !d.codEstabel || String(d.codEstabel).trim() === codEstabel)
+    );
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcGetMotivRejMLA', '/qdcGetMotivRejMLA'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetMotivRejMLA', req, res, (r, s) => {
+    const lista = db.data.mla_motivos_rej || [];
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcSetAprovReprovMLA', '/qdcSetAprovReprovMLA'], async (req, res) => {
+  return proxyPasoeOuFallback('fcSetAprovReprovMLA', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const tipoTrans = Number(payload.tipoTrans || 1);
+    const nrTrans = Number(payload.nrTrans || 0);
+    const codRejeicao = Number(payload.codRejeicao || 0);
+    const narrativa = String(payload.narrativa || '').trim();
+
+    const doc = (db.data.mla_doc_pend || []).find(d => Number(d.nrTrans) === nrTrans && Number(d.indSituacao) === 1);
+    if (!doc) {
+      return s.json({
+        type: 'ERROR',
+        code: '17006',
+        message: 'Pendência MLA não encontrada ou já processada (' + nrTrans + ').',
+        detailedMessage: 'Pendência MLA não encontrada ou já processada (' + nrTrans + ').'
+      });
+    }
+
+    if (tipoTrans === 2) {
+      const mot = (db.data.mla_motivos_rej || []).find(m => Number(m.codRejeicao) === codRejeicao);
+      if (!mot) {
+        return s.json({ type: 'ERROR', code: '17006', message: 'Informe um motivo de rejeição válido.', detailedMessage: 'Informe um motivo de rejeição válido.' });
+      }
+      if (mot.obrigaNarrativa && !narrativa) {
+        return s.json({ type: 'ERROR', code: '17006', message: 'Narrativa obrigatória para este motivo de rejeição.', detailedMessage: 'Narrativa obrigatória para este motivo de rejeição.' });
+      }
+    }
+
+    doc.indSituacao = tipoTrans === 1 ? 2 : 3;
+    doc.codRejeicao = codRejeicao;
+    doc.narrativaApr = narrativa;
+    db.saveToDisk();
+
+    return s.json({
+      type: 'OK',
+      code: '0',
+      message: 'Documento atualizado com sucesso!',
+      detailedMessage: 'Documento atualizado com sucesso!'
+    });
+  });
+});
+
+// =============================================================================
+// PEDIDOS DE VENDA - AVALIAÇÃO DE CRÉDITO: fcGetPedVendaAvalCred / fcSetAprovReprovPedVenda
+// =============================================================================
+
+router.all(['/fcGetPedVendaAvalCred', '/qdcGetPedVendaAvalCred'], async (req, res) => {
+  return proxyPasoeOuFallback('fcGetPedVendaAvalCred', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const codEstabel = String(payload.codEstabel || '').trim();
+    const dtImplant = payload.dtImplant ? normalizarDataIso(payload.dtImplant) : '';
+    const dtEntrega = payload.dtEntrega ? normalizarDataIso(payload.dtEntrega) : '';
+
+    const lista = (db.data.ped_venda_aval_cred || []).filter(pv => {
+      const sitPedOk = Number(pv.codSitPed) < 4;
+      const sitAvalOk = Number(pv.codSitAval) === 1 || Number(pv.codSitAval) > 4;
+      const estOk = !codEstabel || String(pv.codEstabel).trim() === codEstabel;
+      const impOk = !dtImplant || !pv.dtImplant || normalizarDataIso(pv.dtImplant) >= dtImplant;
+      const entOk = !dtEntrega || !pv.dtEntrega || normalizarDataIso(pv.dtEntrega) >= dtEntrega;
+      return sitPedOk && sitAvalOk && estOk && impOk && entOk && Number(pv.vlLiqAbe || 0) > 0;
+    });
+
+    return s.json({ items: lista, hasNext: false, total: lista.length });
+  });
+});
+
+router.all(['/fcSetAprovReprovPedVenda', '/qdcSetAprovReprovPedVenda'], async (req, res) => {
+  return proxyPasoeOuFallback('fcSetAprovReprovPedVenda', req, res, (r, s) => {
+    const payload = extrairPayload(r);
+    const tpOper = Number(payload.tpOper || 0);
+    const nomeAbrev = String(payload.nomeAbrev || '').trim();
+    const nrPedCli = String(payload.nrPedCli || '').trim();
+
+    if (tpOper !== 1 && tpOper !== 2) {
+      return s.json({ type: 'ERROR', code: '17006', message: `Tipo da operação ${tpOper} inválido!`, detailedMessage: `Tipo da operação ${tpOper} inválido!` });
+    }
+
+    const ped = (db.data.ped_venda_aval_cred || []).find(pv =>
+      String(pv.nomeAbrev).trim().toLowerCase() === nomeAbrev.toLowerCase() &&
+      String(pv.nrPedCli).trim() === nrPedCli
+    );
+    if (!ped) {
+      return s.json({ type: 'ERROR', code: '17006', message: `Pedido ${nrPedCli} (${nomeAbrev}) não encontrado!`, detailedMessage: `Pedido ${nrPedCli} (${nomeAbrev}) não encontrado!` });
+    }
+
+    ped.codSitAval = tpOper === 1 ? 3 : 4;
+    ped.dscSitAval = tpOper === 1 ? 'Aprovado' : 'Não Aprovado';
+    ped.quemAprovou = String(payload.codUsuario || '').trim();
+    ped.narrativa = String(payload.narrativa || '').trim();
+    db.saveToDisk();
+
+    return s.json({
+      type: 'OK',
+      code: '0',
+      message: 'Pedido atualizado com sucesso!',
+      detailedMessage: 'Pedido atualizado com sucesso!'
     });
   });
 });

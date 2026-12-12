@@ -51,6 +51,7 @@ PROCEDURE pi-find:
     define var  i-cod-rejeicao  as INT no-undo.
     define var  c-narrativa     as char no-undo.            
              
+    DEFINE BUFFER bf-mla-chk FOR mla-doc-pend-aprov.
     DEFINE VAR h-boin767C AS HANDLE      NO-UNDO.
     DEFINE VAR h-boin767  AS HANDLE      NO-UNDO.
     
@@ -96,33 +97,54 @@ PROCEDURE pi-find:
         END.                                            
         
         EMPTY TEMP-TABLE RowErrors.
-                       
+
+        FIND FIRST mla-doc-pend-aprov NO-LOCK
+            WHERE mla-doc-pend-aprov.nr-trans = i-nr-trans NO-ERROR.
+        IF NOT AVAIL mla-doc-pend-aprov THEN DO:
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   'Pendància MLA (nrTrans ' + STRING(i-nr-trans) + ') n∆o encontrada no TOTVS.').
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           'Pendància MLA (nrTrans ' + STRING(i-nr-trans) + ') n∆o encontrada no TOTVS.').
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
+        IF mla-doc-pend-aprov.ind-situacao <> 1 THEN DO:
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   'Pendància MLA (nrTrans ' + STRING(i-nr-trans) + ') n∆o est† mais pendente no TOTVS (ind-situacao = ' + STRING(mla-doc-pend-aprov.ind-situacao) + ').').
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           'Pendància MLA (nrTrans ' + STRING(i-nr-trans) + ') n∆o est† mais pendente no TOTVS (ind-situacao = ' + STRING(mla-doc-pend-aprov.ind-situacao) + ').').
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
+
        if not valid-handle(h-boin767C)then
             run inbo/boin767c.p persistent set h-boin767C .
        if not valid-handle(h-boin767)then
-            run inbo/boin767.p persistent set h-boin767.        
-        
+            run inbo/boin767.p persistent set h-boin767.
+
         for each tt-pendencia:
             delete tt-pendencia.
         end.
 
         create tt-pendencia.
         assign tt-pendencia.tipo-trans  = pTipotrans
-               tt-pendencia.ep-codigo   = c-ep-codigo
-               tt-pendencia.cod-estabel = c-cod-estabel
-               tt-pendencia.cod-tip-doc = i-cod-tip-doc
-               tt-pendencia.chave-doc   = c-chave-doc
-               tt-pendencia.nr-trans    = i-nr-trans
-               tt-pendencia.cod-usuar   = c-cod-usuar
-               tt-pendencia.dt-geracao  = ddt-geracao.
+               tt-pendencia.ep-codigo   = mla-doc-pend-aprov.ep-codigo
+               tt-pendencia.cod-estabel = mla-doc-pend-aprov.cod-estabel
+               tt-pendencia.cod-tip-doc = mla-doc-pend-aprov.cod-tip-doc
+               tt-pendencia.chave-doc   = mla-doc-pend-aprov.chave-doc
+               tt-pendencia.nr-trans    = mla-doc-pend-aprov.nr-trans
+               tt-pendencia.cod-usuar   = mla-doc-pend-aprov.cod-usuar
+               tt-pendencia.dt-geracao  = mla-doc-pend-aprov.dt-geracao.
 
         run openquerystatic in h-boin767 (input "main").
         run gotokey  in h-boin767 (input i-nr-trans).
         run getRowid in h-boin767 (output r-rowid).
-        
+        IF r-rowid = ? THEN
+            ASSIGN r-rowid = ROWID(mla-doc-pend-aprov).
+
         assign tt-pendencia.rowid-pend  = r-rowid.
 
-        run setAnalysPend in h-boin767c (input cUsuario,                           
+        run setAnalysPend in h-boin767c (input cUsuario,
                                          INPUT i-cod-rejeicao,
                                          INPUT c-narrativa,
                                          input "",
@@ -130,45 +152,74 @@ PROCEDURE pi-find:
                                          input "",
                                          input no,
                                          input no,
-                                         input 1,
+                                         input 2,
                                          input "",
                                          input table tt-pendencia).
-                                         
+
        assign pOk = YES
               cReturn-value = RETURN-VALUE.
-       
-       RUN getRowErrors IN h-boin767c (OUTPUT TABLE RowErrors). 
+
+       RUN getRowErrors IN h-boin767c (OUTPUT TABLE RowErrors).
 
        if valid-handle(h-boin767c)then
            delete procedure h-boin767c NO-ERROR.
        if valid-handle(h-boin767)then
            delete procedure h-boin767 NO-ERROR.
-    
-               
+
+        FIND FIRST bf-mla-chk NO-LOCK
+            WHERE bf-mla-chk.nr-trans = i-nr-trans NO-ERROR.
+
         IF CAN-FIND(FIRST RowErrors
                     WHERE RowErrors.ErrorSubType = "ERROR"
-                      AND RowErrors.ErrorNumber <> 54399 ) THEN DO:
+                      AND (RowErrors.ErrorNumber <> 54399
+                           OR (AVAIL bf-mla-chk AND bf-mla-chk.ind-situacao = 1))) THEN DO:
 
-            ASSIGN c-erros-lista = ''.        
-            FOR EACH RowErrors:
-                ASSIGN c-erros-lista = c-erros-lista + RowErrors.ErrorDescription + '-'.
+            ASSIGN c-erros-lista = ''.
+            FOR EACH RowErrors WHERE RowErrors.ErrorSubType = "ERROR":
+                ASSIGN c-erros-lista = c-erros-lista
+                                     + (IF c-erros-lista <> '' THEN ' | ' ELSE '')
+                                     + STRING(RowErrors.ErrorNumber) + ' - ' + RowErrors.ErrorDescription.
             END.
-            ASSIGN c-erros-lista = SUBSTRING(c-erros-lista,1,LENGTH(c-erros-lista) - 1).
-   
+            IF c-erros-lista = '' THEN DO:
+                FOR EACH RowErrors:
+                    ASSIGN c-erros-lista = c-erros-lista
+                                         + (IF c-erros-lista <> '' THEN ' | ' ELSE '')
+                                         + STRING(RowErrors.ErrorNumber) + ' - ' + RowErrors.ErrorDescription.
+                END.
+            END.
+
             jsonOutput = NEW JsonObject().
             jsonOutput:ADD('detailedMessage',   c-erros-lista).
             jsonOutput:ADD('code',              '17006').
             jsonOutput:ADD('message',           c-erros-lista).
-            jsonOutput:ADD('type',              'ERROR').                    
-            RETURN "OK".                 
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
         END.
-        
-        
+
+        IF cReturn-value = "NOK" OR (AVAIL bf-mla-chk AND bf-mla-chk.ind-situacao = 1) THEN DO:
+            ASSIGN c-erros-lista = ''.
+            FOR EACH RowErrors:
+                ASSIGN c-erros-lista = c-erros-lista
+                                     + (IF c-erros-lista <> '' THEN ' | ' ELSE '')
+                                     + STRING(RowErrors.ErrorNumber) + ' - ' + RowErrors.ErrorDescription.
+            END.
+            IF c-erros-lista = '' THEN
+                ASSIGN c-erros-lista = 'A pendància MLA (nrTrans ' + STRING(i-nr-trans) + ') permaneceu pendente no TOTVS (retorno BO: ' + cReturn-value + '). Verifique limite/aláada/lotaá∆o do aprovador "' + cUsuario + '".'.
+
+            jsonOutput = NEW JsonObject().
+            jsonOutput:ADD('detailedMessage',   c-erros-lista).
+            jsonOutput:ADD('code',              '17006').
+            jsonOutput:ADD('message',           c-erros-lista).
+            jsonOutput:ADD('type',              'ERROR').
+            RETURN "OK".
+        END.
+
         jsonOutput = NEW JsonObject().
-        jsonOutput:ADD('detailedMessage',   'Documento atualizado com sucesso!').
+        jsonOutput:ADD('detailedMessage',   IF pTipotrans = 1 THEN 'Documento aprovado com sucesso no TOTVS!' ELSE 'Documento reprovado com sucesso no TOTVS!').
         jsonOutput:ADD('code',              '0').
-        jsonOutput:ADD('message',           'Documento atualizado com sucesso!').
-        jsonOutput:ADD('type',              'OK').   
+        jsonOutput:ADD('message',           IF pTipotrans = 1 THEN 'Documento aprovado com sucesso no TOTVS!' ELSE 'Documento reprovado com sucesso no TOTVS!').
+        jsonOutput:ADD('indSituacao',       IF AVAIL bf-mla-chk THEN bf-mla-chk.ind-situacao ELSE 0).
+        jsonOutput:ADD('type',              'OK').
         
         RETURN "OK".        
               

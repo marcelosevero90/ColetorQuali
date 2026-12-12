@@ -182,7 +182,7 @@ PROCEDURE pi-find:
             ELSE IF oJsonPayloadObject:Has("codRefer") THEN
                 ASSIGN c-codReferEnt = TRIM(oJsonPayloadObject:GetCharacter("codRefer")) NO-ERROR.
         END.
-        END. 
+       // END. 
         
         IF dt-devol = ? THEN
         DO:            

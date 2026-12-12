@@ -1,0 +1,8 @@
+DROP TABLE "fmsc-push-notific"
+
+DROP SEQUENCE "seq-fmsc-push"
+
+.
+PSC
+cpstream=ibm850
+.
